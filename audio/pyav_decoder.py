@@ -1,6 +1,10 @@
 """Pull one packed PCM block at a time. PyAV objects stay in this module."""
 
+import errno
+import os
+import ssl
 from fractions import Fraction
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import av
@@ -58,20 +62,36 @@ def _blocks(container, stream, offset_ms, seek):
             yield fmt, data
 
 
+def _options(scheme: str):
+    if scheme not in ("http", "https"):
+        return {"protocol_whitelist": "file"}
+    options = {"tls_verify": "1", "protocol_whitelist": "http,https,tcp,tls,crypto"}
+    # Bundled FFmpeg may not discover Python's CA bundle by itself. Include
+    # HTTP here as the server may redirect to HTTPS.
+    bundle = os.environ.get("SSL_CERT_FILE") or ssl.get_default_verify_paths().cafile
+    if not bundle and Path("/etc/ssl/certs/ca-certificates.crt").is_file():
+        bundle = "/etc/ssl/certs/ca-certificates.crt"
+    if bundle:
+        options["ca_file"] = bundle
+    return options
+
+
 def decode(uri: str, offset_ms: int):
-    remote = urlsplit(uri).scheme in ("http", "https")
-    options = ({"tls_verify": "1", "protocol_whitelist": "http,https,tcp,tls,crypto"}
-               if remote else {"protocol_whitelist": "file"})
+    scheme = urlsplit(uri).scheme
+    options = _options(scheme)
     # Retry from the beginning only before emitting any audio. Some HTTP
     # servers do not implement byte ranges, even for otherwise seekable FLAC.
     emitted = False
     for seek in ((True, False) if offset_ms else (False,)):
+        stage = "open"
         try:
             with av.open(uri, timeout=(8, 3), options=options) as container:
                 if not container.streams.audio:
                     raise DecoderError("No audio stream")
                 stream = container.streams.audio[0]
+                stage = "seek" if seek else "decode"
                 for block in _blocks(container, stream, offset_ms, seek):
+                    stage = "decode"
                     emitted = emitted or bool(block[1])
                     yield block
                 if emitted or not seek:
@@ -82,5 +102,13 @@ def decode(uri: str, offset_ms: int):
             raise UrlRejected("Stream URL expired or denied") from None
         except av.FFmpegError as exc:
             if not seek or emitted:
-                # FFmpeg's original exception can contain a signed URL.
-                raise DecoderError(f"PyAV decode failed ({type(exc).__name__})") from None
+                # Do not log FFmpeg's filename, message or log: any may contain a signed URL.
+                source = scheme if scheme in ("http", "https") else "file"
+                detail = errno.errorcode.get(exc.errno, "FFmpeg")
+                trust = ""
+                if source != "file":
+                    trust = ", CA=explicit" if "ca_file" in options else ", CA=system"
+                raise DecoderError(
+                    f"PyAV {av.__version__} {source} {stage} failed "
+                    f"({type(exc).__name__}, errno={exc.errno} {detail}{trust})"
+                ) from None
