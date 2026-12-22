@@ -1,4 +1,4 @@
-"""Play one resource. The caller supplies its URI and owns the queue."""
+"""Play resources through one ALSA handle while the output format matches."""
 
 import asyncio
 import logging
@@ -35,6 +35,61 @@ class AudioPlayer:
         self.decoder = decoder
         self.pcm = pcm
         self.position_ms = 0
+        self._next = None
+        self._warming = None
+        self._prepared = None
+        self._cleanup = set()
+
+    def queue_next(self, resource, transition):
+        self.clear_next()
+        self._next = (resource, transition)
+
+    def clear_next(self):
+        self._next = None
+        self._discard_preview()
+
+    def _discard_preview(self):
+        # A pending open can still be blocked in FFmpeg. Its task owns the
+        # decoder until it returns and must never delay the current output.
+        if self._warming is not None:
+            self._warming.cancel()
+            self._warming = None
+        if self._prepared is not None:
+            blocks, _ = self._prepared
+            self._prepared = None
+            task = asyncio.create_task(_call(blocks.close))
+            self._cleanup.add(task)
+            task.add_done_callback(self._cleanup.discard)
+
+    async def _prepare(self, resource, output):
+        from .pyav_decoder import decode
+
+        blocks = decode(resource.uri, 0)
+        try:
+            # Keep the decoded prefix bounded. Continue from this same iterator.
+            prefix = []
+            size = 0
+            while size < output.sample_rate * output.channels * (output.bits_per_sample // 8) // 2:
+                block = await _call(next, blocks, None)
+                if block is None:
+                    break
+                fmt, data = block
+                if fmt != output:
+                    log.info("Gapless: format change, using normal advance")
+                    return
+                if not data:
+                    continue
+                prefix.append(data)
+                size += len(data)
+            if prefix and self._warming is asyncio.current_task():
+                self._prepared = (blocks, prefix)
+                blocks = None
+                log.info("Gapless: ready (%d bytes)", size)
+        except Exception as exc:
+            log.warning("Gapless: prefetch failed (%s), using normal advance", type(exc).__name__)
+        finally:
+            if blocks is not None:
+                await _call(blocks.close)
 
     async def play(self, resource: PlayableResource, offset_ms: int, on_started) -> None:
         if offset_ms and not resource.seekable:
@@ -42,6 +97,8 @@ class AudioPlayer:
         self.position_ms = offset_ms
         rate = frames = 0
         complete = False
+        started = False
+        output = None
 
         async def configure(fmt: PcmFormat):
             nonlocal rate
@@ -55,12 +112,20 @@ class AudioPlayer:
             return count, self.pcm.delay_frames() or 0
 
         async def consume(data):
-            nonlocal frames
+            nonlocal frames, started
             count, delay = await _call(write, data)
-            if not frames:
+            if not started:
+                started = True
                 on_started()
             frames += count
             self.position_ms = offset_ms + max(0, frames - delay) * 1000 // rate
+
+            # Avoid opening a signed stream minutes before it is needed.
+            if (self.decoder == "pyav" and self._next and self._warming is None
+                    and (resource.duration_ms or 0) - self.position_ms <= 6000):
+                self._warming = asyncio.create_task(
+                    self._prepare(self._next[0], output)
+                )
 
         try:
             if self.decoder == "flac":
@@ -71,20 +136,34 @@ class AudioPlayer:
                 from .pyav_decoder import decode
 
                 blocks = decode(resource.uri, offset_ms)
-                output = None
                 try:
-                    # ALSA backpressure limits this MVP to one decoded block in flight.
-                    while (block := await _call(next, blocks, None)) is not None:
-                        fmt, data = block
-                        if not data:
-                            continue
-                        if output is None:
-                            await configure(fmt)
-                            output = fmt
-                        elif fmt != output:
-                            raise DecoderError("PCM format changed during playback")
-                        await consume(data)
+                    while True:
+                        # Decode only when ALSA has accepted the preceding block.
+                        while (block := await _call(next, blocks, None)) is not None:
+                            fmt, data = block
+                            if not data:
+                                continue
+                            if output is None:
+                                await configure(fmt)
+                                output = fmt
+                            elif fmt != output:
+                                raise DecoderError("PCM format changed during playback")
+                            await consume(data)
+                        # Only commit at real decoder EOF. Never pad, crossfade,
+                        # or wait here for an incomplete network request.
+                        if not self._prepared:
+                            if self._next:
+                                log.info("Gapless: no compatible preview at EOF")
+                            break
+                        blocks, prefix = self._prepared
+                        resource, transition = self._next
+                        self._prepared = self._warming = self._next = None
+                        offset_ms = frames = self.position_ms = 0
+                        transition()
+                        for data in prefix:
+                            await consume(data)
                 finally:
+                    self._discard_preview()
                     await _call(blocks.close)
             if not frames:
                 raise DecoderError("No samples at the requested position")

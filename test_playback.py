@@ -9,8 +9,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 from aiohttp import web
 from aiohttp.test_utils import TestServer
@@ -19,7 +20,7 @@ from qobuz_proxy.backends import BackendTrackMetadata, PlaybackState
 from qobuz_proxy.speaker import Speaker
 
 from audio.decoder import DecoderError
-from audio.pcm import AlsaPcm
+from audio.pcm import AlsaPcm, PcmFormat
 from audio.player import AudioPlayer, PlayableResource
 from qobuz import QobuzSource, loudness_factory
 
@@ -68,6 +69,42 @@ class PlaybackTest(unittest.IsolatedAsyncioTestCase):
         ended.assert_not_called()
         self.assertEqual(positions, [0, 1200, 3500, 5000])
 
+    async def test_changed_or_unavailable_next_track(self):
+        fmt = PcmFormat(44100, 2, 16)
+        device = Mock(delay_frames=Mock(return_value=0), write=Mock(return_value=1))
+        player = AudioPlayer(device)
+        transition = Mock()
+
+        def decode(uri, offset):
+            if uri == "broken":
+                raise DecoderError("unavailable")
+            if uri == "different":
+                yield PcmFormat(96000, 2, 32), bytes(8)
+            else:
+                yield fmt, bytes(4)
+                if uri == "current":
+                    if not release.wait(3):
+                        raise TimeoutError("Test gate timed out")
+
+        with patch("audio.pyav_decoder.decode", decode):
+            for uri in ("different", "broken", "removed"):
+                release = threading.Event()
+                player.queue_next(PlayableResource(uri), transition)
+                playing = asyncio.create_task(player.play(PlayableResource("current"), 0, Mock()))
+                try:
+                    await asyncio.wait_for(wait_for_preview(player), 2)
+                    if uri == "removed":
+                        self.assertIsNotNone(player._prepared)
+                        player.clear_next()
+                    self.assertIsNone(player._prepared)
+                finally:
+                    release.set()
+                    await playing
+                player.clear_next()
+            transition.assert_not_called()
+            self.assertEqual(device.write.call_count, 3)
+            self.assertEqual(device.drain.call_count, 3)
+
     @unittest.skipUnless(shutil.which("flac") and ctypes.util.find_library("asound"),
                          "Install flac and libasound for the sample comparison")
     def test_exact_pcm(self):
@@ -89,6 +126,12 @@ pcm.hw {
             subprocess.run([sys.executable, str(Path(__file__).resolve()), "--capture"],
                            env=dict(os.environ, ALSA_CONFIG_PATH=str(config)),
                            cwd=tmp, check=True, timeout=40)
+
+
+async def wait_for_preview(player):
+    while player._warming is None:
+        await asyncio.sleep(0.001)
+    await player._warming
 
 
 async def capture():
@@ -120,11 +163,14 @@ async def capture():
         for rate, bits in [(44100, 16), (48000, 24), (88200, 24), (96000, 24),
                            (176400, 24), (192000, 24)]:
             raw = random.Random(rate).randbytes(rate * 2 * (bits // 8))
-            encoded = subprocess.run([
-                "flac", "--silent", "--stdout", "--force-raw-format", "--endian=little",
-                "--sign=signed", "--channels=2", f"--bps={bits}", f"--sample-rate={rate}",
-                f"--input-size={len(raw)}", "-",
-            ], input=raw, capture_output=True, check=True).stdout
+            def encode(data):
+                return subprocess.run([
+                    "flac", "--silent", "--stdout", "--force-raw-format", "--endian=little",
+                    "--sign=signed", "--channels=2", f"--bps={bits}", f"--sample-rate={rate}",
+                    f"--input-size={len(data)}", "-",
+                ], input=data, capture_output=True, check=True).stdout
+
+            encoded = encode(raw)
             ended.clear()
             url = str(server.make_url("/expired")) if bits == 16 else fresh
             await backend.play(url, BackendTrackMetadata(str(rate)))
@@ -150,7 +196,39 @@ async def capture():
                 await backend.player.play(PlayableResource(uri), offset, lambda: None)
                 if Path("out.raw").read_bytes() != suffix:
                     raise AssertionError(f"Seek mismatch at {rate} Hz from {uri}")
-            print(f"Exact ALSA capture and seek: {rate} Hz / {bits} bit")
+            # Split one signal off a FLAC block boundary. The null sink runs
+            # faster than real time, so hold a write until prefetch completes.
+            split = (rate // 3 + 17) * 2 * (bits // 8)
+            encoded = encode(raw[:split])
+            Path("track.flac").write_bytes(encode(raw[split:]))
+            release = threading.Event()
+            original = backend.player.pcm.write
+            writes = 0
+
+            def paced(data):
+                nonlocal writes
+                writes += 1
+                if writes == 3 and not release.wait(4):
+                    raise TimeoutError("Prefetch stalled")
+                return original(data)
+
+            joined = Mock()
+            backend.on_next_track_started(joined)
+            ended.clear()
+            with patch.object(backend.player.pcm, "write", paced):
+                try:
+                    await backend.play(fresh, BackendTrackMetadata("a", duration_ms=334))
+                    await backend.set_next_track(str(server.make_url("/range")),
+                                                 BackendTrackMetadata("b", duration_ms=666), 20)
+                    await asyncio.wait_for(wait_for_preview(backend.player), 3)
+                finally:
+                    release.set()
+                await asyncio.wait_for(ended.wait(), 5)
+            joined.assert_called_once()
+            if Path("out.raw").read_bytes() != expected:
+                raise AssertionError(f"Gapless mismatch at {rate} Hz / {bits} bit")
+            encoded = encode(raw)
+            print(f"Exact ALSA capture, seek and gapless join: {rate} Hz / {bits} bit")
         # Interrupt a live decoder after its first write. The next
         # play must acquire the output and must be the only one reporting EOF.
         ended.clear()

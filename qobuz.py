@@ -31,6 +31,34 @@ class QobuzSource(AudioBackend):
         self._resource = None
         self._track_id = None
 
+    @property
+    def supports_gapless(self) -> bool:
+        return self.player.decoder == "pyav"
+
+    @staticmethod
+    def _resource_for(url, metadata):
+        return PlayableResource(
+            uri=url, title=metadata.title, artist=metadata.artist, duration_ms=metadata.duration_ms
+        )
+
+    async def set_next_track(self, url, metadata, queue_item_id=0) -> bool:
+        if not self.supports_gapless or self._state != PlaybackState.PLAYING:
+            return False
+        resource = self._resource_for(url, metadata)
+
+        def transition():
+            self._resource = resource
+            self._track_id = metadata.track_id
+            log.info("Gapless: switching to %s (item %s)", resource.title, queue_item_id)
+            self._notify_next_track_started()
+
+        self.player.queue_next(resource, transition)
+        log.info("Gapless: armed track %s (item %s)", metadata.track_id, queue_item_id)
+        return True
+
+    async def clear_next_track(self):
+        self.player.clear_next()
+
     async def connect(self) -> bool:
         self._is_connected = True
         return True
@@ -66,6 +94,7 @@ class QobuzSource(AudioBackend):
                     self._resource = replace(self._resource, uri=fresh)
                     await self.player.play(self._resource, offset_ms, started)
             except Exception as exc:
+                self.player.clear_next()
                 self._notify_state_change(PlaybackState.ERROR)
                 if not ready.done():
                     ready.set_exception(exc)
@@ -73,6 +102,7 @@ class QobuzSource(AudioBackend):
                     log.error("Playback failed: %s", exc)
                     self._notify_playback_error(str(exc))
             else:
+                self.player.clear_next()
                 self._notify_state_change(PlaybackState.STOPPED)
                 self._notify_track_ended()
 
@@ -88,10 +118,9 @@ class QobuzSource(AudioBackend):
     async def play(self, url: str, metadata: BackendTrackMetadata) -> None:
         async with self._lock:
             await self._cancel()
+            self.player.clear_next()
             self._track_id = metadata.track_id
-            self._resource = PlayableResource(
-                uri=url, title=metadata.title, artist=metadata.artist, duration_ms=metadata.duration_ms
-            )
+            self._resource = self._resource_for(url, metadata)
             log.info("Qobuz: %s — %s (track %s)", metadata.artist, metadata.title, self._track_id)
             await self._start(0)
 
@@ -124,6 +153,7 @@ class QobuzSource(AudioBackend):
     async def stop(self, *, next_track_id=None) -> None:
         async with self._lock:
             await self._cancel()
+            self.player.clear_next()
             self._resource = self._track_id = None
             self.player.position_ms = 0
             self._notify_state_change(PlaybackState.STOPPED)

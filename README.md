@@ -79,7 +79,23 @@ Press Ctrl+C to exit. If you stopped the production service, restore it with
   can restart and discard earlier frames. An initial 401/403 triggers one
   request for a fresh URL.
 - Qobuz is the only live source in this MVP. Local files are exercised by tests.
-  No playlist browser, radio controls, DSP, spectrum or gapless audio yet.
+  No playlist browser, radio controls, DSP or spectrum yet.
+
+### Gapless experiment (PyAV)
+
+Play a continuous album and let it advance naturally. Look for `Gapless: armed`,
+`Gapless: ready` and `Gapless: switching`. Qobuz Connect supplies the next item
+when available. Loudness starts decoding it within the last six seconds
+(immediately if duration is unknown), retaining roughly half a second of PCM.
+A queue edit discards the old preview.
+
+At decoder EOF, a ready preview with the same sample rate, channel count and
+PCM format continues on the open ALSA handle. There is no fade or silence
+insertion. Qobuz is notified at handoff, so the title can lead the audible
+change by the buffered audio. A missing, late, failed or incompatible preview
+uses normal track completion and may leave a gap. Manual skips still interrupt.
+The test compares two separate FLAC streams against their original continuous
+PCM on a virtual ALSA output. Listen on the DAC to check real-time behaviour.
 
 For comparison, stop the player and run `LOUDNESS_DECODER=flac sh play.sh`
 to use the previous FLAC-only subprocess with the same output device.
