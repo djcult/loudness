@@ -1,0 +1,7 @@
+[project]
+name = "loudness"
+version = "0.1.0"
+requires-python = ">=3.10"
+dependencies = [
+    "qobuz-proxy @ git+https://github.com/leolobato/qobuz-proxy.git@9d04c29dd658df045d231fbf3a05325af14713cf",
+]
