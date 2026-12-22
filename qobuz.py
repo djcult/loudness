@@ -1,0 +1,174 @@
+"""Qobuz Connect source for the Loudness ALSA experiment."""
+
+import argparse
+import asyncio
+import logging
+import shutil
+from pathlib import Path
+
+from qobuz_proxy import QobuzProxy, load_config
+from qobuz_proxy.backends import AudioBackend, BackendRegistry, BackendTrackMetadata, PlaybackState
+from qobuz_proxy.cli import setup_logging
+
+from audio.decoder import UrlRejected
+from audio.pcm import AlsaPcm
+from audio.player import FlacPlayer
+
+log = logging.getLogger("loudness")
+
+
+class QobuzSource(AudioBackend):
+    """Translate upstream transport commands to one exclusive playback task."""
+
+    def __init__(self, name, player, refresh):
+        super().__init__(name)
+        self.player = player
+        self.refresh = refresh
+        self._task = None
+        self._lock = asyncio.Lock()
+        self._url = None
+        self._track_id = None
+
+    async def connect(self) -> bool:
+        self._is_connected = True
+        return True
+
+    async def disconnect(self) -> None:
+        await self.stop()
+        self._is_connected = False
+
+    async def _cancel(self):
+        if self._task:
+            self._task.cancel()
+            await asyncio.gather(self._task, return_exceptions=True)
+            self._task = None
+
+    async def _start(self, offset_ms):
+        ready = asyncio.get_running_loop().create_future()
+        self._notify_state_change(PlaybackState.LOADING)
+
+        def started():
+            self._notify_state_change(PlaybackState.PLAYING)
+            if not ready.done():
+                ready.set_result(None)
+
+        async def stream():
+            try:
+                try:
+                    await self.player.play(self._url, offset_ms, started)
+                except UrlRejected:
+                    log.info("Requesting fresh URL for track %s", self._track_id)
+                    fresh = await self.refresh(self, self._track_id)
+                    if not fresh:
+                        raise RuntimeError("Could not renew stream URL")
+                    self._url = fresh
+                    await self.player.play(fresh, offset_ms, started)
+            except Exception as exc:
+                self._notify_state_change(PlaybackState.ERROR)
+                if not ready.done():
+                    ready.set_exception(exc)
+                else:
+                    log.error("Playback failed: %s", exc)
+                    self._notify_playback_error(str(exc))
+            else:
+                self._notify_state_change(PlaybackState.STOPPED)
+                self._notify_track_ended()
+
+        self._task = asyncio.create_task(stream())
+        try:
+            # A bad URL or busy device must not wedge upstream's transport lock.
+            await asyncio.wait_for(ready, 30)
+        except (Exception, asyncio.CancelledError):
+            await self._cancel()
+            self._notify_state_change(PlaybackState.ERROR)
+            raise
+
+    async def play(self, url: str, metadata: BackendTrackMetadata) -> None:
+        async with self._lock:
+            await self._cancel()
+            self._url, self._track_id = url, metadata.track_id
+            log.info("Qobuz: %s — %s (track %s)", metadata.artist, metadata.title, self._track_id)
+            await self._start(0)
+
+    async def pause(self) -> None:
+        async with self._lock:
+            if self._state == PlaybackState.PLAYING:
+                await self._cancel()
+                self._notify_state_change(PlaybackState.PAUSED)
+
+    async def resume(self) -> bool:
+        async with self._lock:
+            if self._state != PlaybackState.PAUSED:
+                return False
+            try:
+                await self._start(self.player.position_ms)
+                return True
+            except Exception as exc:
+                self._notify_playback_error(str(exc))
+                return False
+
+    async def seek(self, position_ms: int) -> None:
+        async with self._lock:
+            if self._state not in (PlaybackState.PAUSED, PlaybackState.PLAYING):
+                return
+            await self._cancel()
+            self.player.position_ms = max(0, position_ms)
+            if self._state != PlaybackState.PAUSED:
+                await self._start(self.player.position_ms)
+
+    async def stop(self, *, next_track_id=None) -> None:
+        async with self._lock:
+            await self._cancel()
+            self._url = self._track_id = None
+            self.player.position_ms = 0
+            self._notify_state_change(PlaybackState.STOPPED)
+
+    async def get_position(self) -> int:
+        return self.player.position_ms
+
+    async def get_state(self) -> PlaybackState:
+        return self._state
+
+    async def set_volume(self, level: int) -> None:
+        # Fixed output. The amplifier controls listening level.
+        pass
+
+    async def get_volume(self) -> int:
+        return 100
+
+
+def register(app: QobuzProxy, device: str) -> None:
+    async def refresh(source, track_id):
+        for speaker in app._speakers:
+            if speaker._backend is source:
+                return await speaker._metadata_service.refresh_streaming_url(track_id)
+        return None
+
+    class AlsaSource(QobuzSource):
+        def __init__(self, name):
+            super().__init__(name, FlacPlayer(AlsaPcm(device)), refresh)
+
+    BackendRegistry.register("stub", AlsaSource)
+
+
+async def run(config_path: Path, device: str):
+    if not shutil.which("flac"):
+        raise SystemExit("Install the flac command first (sudo apt install flac).")
+    if not device.startswith("hw:"):
+        raise SystemExit("Use an explicit ALSA hw: device, e.g. hw:Interface,0")
+    config = load_config(config_path)
+    if len(config.speakers) != 1 or config.speakers[0].backend_type != "stub":
+        raise SystemExit("Configure one Loudness speaker with backend: stub")
+    setup_logging(config.logging.level)
+    log.warning("ALSA %s at fixed full digital level. Set volume on the amplifier.", device)
+    app = QobuzProxy(config)
+    register(app, device)
+    await app.run()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, required=True)
+    parser.add_argument("--device", required=True)
+    args = parser.parse_args()
+    asyncio.run(run(args.config, args.device))

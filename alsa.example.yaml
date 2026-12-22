@@ -1,0 +1,8 @@
+server:
+  http_port: 18689
+speakers:
+  - name: Loudness ALSA
+    device_type: streamer
+    backend: stub
+    http_port: 18690
+    max_quality: 27

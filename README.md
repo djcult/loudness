@@ -1,5 +1,66 @@
 # Loudness
 
+## Qobuz to ALSA
+
+This small player runs Qobuz Connect and audio output in one process.
+`qobuz.py` registers a Qobuz source with unmodified Qobuz Proxy 1.9.0.
+It passes the resolved URL to `audio/player.py`, which has no Qobuz dependency.
+The silent probe remains available separately.
+
+**Lower the amplifier volume before pressing Play.** Output is fixed at full
+digital level. The Qobuz app may show a volume slider, but it cannot attenuate
+the samples. Use the Audiolab for volume.
+
+### Run on Raspberry Pi OS
+
+Use Git, uv, Python 3.10+, the reference `flac` command and libasound.
+If the audio tools are missing, run `sudo apt install flac alsa-utils`.
+Check the USB card name with `aplay -l`. Close the silent probe first.
+If the production proxy is running, temporarily stop it to free the hardware.
+
+```sh
+cd ~/src/loudness
+git pull --ff-only
+sudo systemctl stop qobuz-proxy.service
+sh play.sh hw:Interface,0
+```
+
+The device argument defaults to `hw:Interface,0`. Substitute the card name
+reported by ALSA if it differs. Select **Loudness ALSA** in Qobuz and play
+a lossless track. The launcher shares the silent probe's credential cache
+and ports, with separate settings in `.probe/alsa.yaml`. If necessary,
+sign in via [the local web UI](http://streamer.local:18689/).
+Look for the track title and native PCM format in the terminal. Compare
+the displayed rate with the DAC when changing from CD to hi-res audio.
+
+Press Ctrl+C to exit. If you stopped the production service, restore it with
+`sudo systemctl start qobuz-proxy.service`.
+
+### Signal path and limitations
+
+- The reference decoder reads native FLAC from HTTP and emits signed integer
+  PCM. ALSA must accept the stream's rate, channels and exact sample format.
+  There is no software gain, DSP, mixing, dithering or resampling.
+- 16-bit samples use S16_LE. 24-bit samples occupy the high 24 bits of S32_LE
+  with eight zero low bits. There is no fallback to a mixer or a lower rate.
+- The backend reports playback after the first write and waits for ALSA to
+  drain before signalling completion. The position estimate subtracts ALSA's
+  reported delay. Pause closes the device. Seek and resume decode from
+  the start and discard earlier frames, so long seeks can take time.
+  Startup times out after 30 seconds. HTTP 401/403 triggers one URL refresh.
+- This version supports native FLAC only. No MP3, gapless audio, spectrum
+  monitor or radio playback. Probe commands apply only to the silent mode.
+
+Run `uv run python -m unittest -v` to test both modes. With flac and libasound
+installed, the audio test serves generated FLAC over loopback and compares
+captured ALSA bytes to the original integers using a private file output.
+It tests URL renewal, cancellation and reopening without touching your DAC.
+The decoder and PCM writer are adapted from
+[djcult/qobuz-proxy](https://github.com/djcult/qobuz-proxy/tree/28547f6659e22298efc8e0c8150917a6f494c08e/qobuz_proxy/backends/alsa)
+under the [MIT licence](audio/LICENSE).
+
+## Silent probe
+
 This silent probe tests whether an independent application can receive a resolved
 Qobuz Connect stream URL using unmodified [Qobuz Proxy](https://github.com/leolobato/qobuz-proxy).
 Loudness registers its backend under the existing `stub` name, creates
@@ -9,7 +70,7 @@ current probe speaker on each command because login and configuration changes
 can replace it. Session release and URL refresh use private upstream attributes.
 The upstream dependency is pinned to commit `9d04c29` (1.9.0).
 
-## Try it on the Pi
+### Try the silent probe on the Pi
 
 With Git, uv and Python 3.10+ available, run in an interactive terminal:
 
@@ -27,7 +88,7 @@ sh run.sh
 6. Type `release` to simulate radio taking over. Check for an idle speaker, then reselect **Loudness Probe** in Qobuz and play another track.
 7. Switch back to your normal speaker and press Ctrl+C when finished.
 
-## Terminal commands
+### Probe terminal commands
 
 Enter one command per line. The commands require exactly one active probe speaker.
 
@@ -64,7 +125,7 @@ The launcher copies the example config once and keeps the writable config
 and credential cache in the ignored `.probe/` directory. Use a clean shell
 without production Qobuz environment overrides.
 
-## Offline integration tests
+### Offline probe integration tests
 
 ```sh
 uv run python -m unittest -v

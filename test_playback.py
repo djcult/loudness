@@ -1,0 +1,140 @@
+"""Audio checks use a private ALSA configuration and never open a physical DAC."""
+
+import asyncio
+import ctypes.util
+import os
+from pathlib import Path
+import random
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import AsyncMock, Mock
+
+from aiohttp import web
+from aiohttp.test_utils import TestServer
+from qobuz_proxy import QobuzProxy, load_config
+from qobuz_proxy.backends import BackendFactory, BackendTrackMetadata, PlaybackState
+from qobuz_proxy.speaker import Speaker
+
+from audio.pcm import AlsaPcm
+from qobuz import QobuzSource, register
+
+
+class PlaybackTest(unittest.IsolatedAsyncioTestCase):
+    def test_reject_mixer(self):
+        for device in ("default", "plughw:Interface,0"):
+            with self.assertRaises(ValueError):
+                AlsaPcm(device)
+
+    async def test_transport(self):
+        positions = []
+
+        async def play(url, position, started):
+            positions.append(position)
+            started()
+            await asyncio.Event().wait()
+
+        player = Mock(play=play, position_ms=0)
+        backend = QobuzSource("test", player, None)
+        ended = Mock()
+        backend.on_track_ended(ended)
+        await backend.play("url", BackendTrackMetadata("1"))
+        player.position_ms = 1200
+        await backend.pause()
+        self.assertTrue(await backend.resume())
+        await backend.pause()
+        await backend.seek(3500)
+        self.assertEqual(await backend.get_state(), PlaybackState.PAUSED)
+        self.assertTrue(await backend.resume())
+        await backend.seek(5000)
+        await backend.set_volume(2)
+        self.assertEqual(await backend.get_volume(), 100)
+        await backend.stop()
+        ended.assert_not_called()
+        self.assertEqual(positions, [0, 1200, 3500, 5000])
+
+    @unittest.skipUnless(shutil.which("flac") and ctypes.util.find_library("asound"),
+                         "Install flac and libasound for the sample comparison")
+    def test_exact_pcm(self):
+        # Isolate libasound's process-wide cache from the user's configuration.
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp, "asound.conf")
+            config.write_text("""
+pcm.null { type null }
+pcm.hw {
+    @args [ CARD DEV ]
+    @args.CARD { type string }
+    @args.DEV { type integer }
+    type file
+    slave.pcm "null"
+    file "out.raw"
+    format "raw"
+}
+""")
+            subprocess.run([sys.executable, str(Path(__file__).resolve()), "--capture"],
+                           env=dict(os.environ, ALSA_CONFIG_PATH=str(config)),
+                           cwd=tmp, check=True, timeout=40)
+
+
+async def capture():
+    async def serve(request):
+        if request.path == "/expired":
+            raise web.HTTPForbidden()
+        return web.Response(body=encoded, content_type="audio/flac")
+
+    http = web.Application()
+    http.router.add_get("/{path}", serve)
+    async with TestServer(http) as server:
+        config = load_config(Path(__file__).with_name("alsa.example.yaml"))
+        app = QobuzProxy(config)
+        speaker = Speaker(config.speakers[0], Mock(), "test")
+        app._speakers.append(speaker)
+        register(app, "hw:LOUDNESS_TEST,0")
+        speaker._backend = backend = await BackendFactory.create_from_config(
+            speaker._build_component_config()
+        )
+        fresh = str(server.make_url("/track"))
+        refresh = AsyncMock(return_value=fresh)
+        speaker._metadata_service = Mock(refresh_streaming_url=refresh)
+        await backend.connect()
+        await backend.set_volume(5)
+        ended = asyncio.Event()
+        backend.on_track_ended(ended.set)
+        for rate, bits in [(44100, 16), (48000, 24), (88200, 24), (96000, 24),
+                           (176400, 24), (192000, 24)]:
+            raw = random.Random(rate).randbytes(rate * 2 * (bits // 8))
+            encoded = subprocess.run([
+                "flac", "--silent", "--stdout", "--force-raw-format", "--endian=little",
+                "--sign=signed", "--channels=2", f"--bps={bits}", f"--sample-rate={rate}",
+                f"--input-size={len(raw)}", "-",
+            ], input=raw, capture_output=True, check=True).stdout
+            ended.clear()
+            url = str(server.make_url("/expired")) if bits == 16 else fresh
+            await backend.play(url, BackendTrackMetadata(str(rate)))
+            await asyncio.wait_for(ended.wait(), 5)
+            actual = Path("out.raw").read_bytes()
+            expected = raw if bits == 16 else b"".join(
+                b"\x00" + raw[i:i+3] for i in range(0, len(raw), 3)
+            )
+            if actual != expected or await backend.get_position() != 1000:
+                raise AssertionError(f"Sample or position mismatch at {rate} Hz / {bits} bit")
+            print(f"Exact ALSA capture: {rate} Hz / {bits} bit")
+        # Interrupt a live decoder with data still in its pipes. The next
+        # play must acquire the output and must be the only one reporting EOF.
+        ended.clear()
+        await backend.play(fresh, BackendTrackMetadata("skip"))
+        await asyncio.wait_for(backend.stop(), 3)
+        if ended.is_set():
+            raise AssertionError("Stop incorrectly reported natural completion")
+        await backend.play(fresh, BackendTrackMetadata("replacement"))
+        await asyncio.wait_for(ended.wait(), 5)
+        if Path("out.raw").read_bytes() != expected:
+            raise AssertionError("Replacement audio corrupted after skip")
+        refresh.assert_awaited_once_with("44100")
+        await backend.disconnect()
+
+
+if __name__ == "__main__" and sys.argv[1:] == ["--capture"]:
+    asyncio.run(capture())
