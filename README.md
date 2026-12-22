@@ -21,19 +21,41 @@ sh run.sh
 
 1. On your trusted LAN, open [the probe web UI](http://streamer.local:18689/) and sign in to Qobuz. Substitute the Pi's IP if needed.
 2. Select **Loudness Probe** in the Qobuz app and press Play. The terminal should show the artist, title, track ID and full signed URL.
-3. In the same terminal type `status` and press Enter. Expect `Loudness Probe: playing`.
-4. Type `refresh` to request another signed URL for the current track. Qobuz may return the same URL. This only displays the result.
-5. Type `release` to simulate switching to radio. The probe should become idle and stay running. Check with `status`. No radio audio is started.
-6. Reselect **Loudness Probe** in Qobuz and play a different track. Check for a new URL, then switch back to your normal speaker and press Ctrl+C.
+3. Type `status` twice a few seconds apart. Check the advancing clock. Pause, seek and resume in the app and watch the terminal.
+4. Play an album and type `next`. Reorder or remove the next track in the app and check again. Look for `set_next_track` and `clear_next_track` with the current position in milliseconds.
+5. Type `nearend` and let the clock run. With an armed track, look for `gapless` and check the app switches titles. Otherwise the upstream player handles ordinary completion.
+6. Type `release` to simulate radio taking over. Check for an idle speaker, then reselect **Loudness Probe** in Qobuz and play another track.
+7. Switch back to your normal speaker and press Ctrl+C when finished.
 
-The commands require an interactive terminal and exactly one probe speaker.
-This experiment tests session release. A real audio engine must also cancel
-pending starts and reject commands for a revoked session.
+## Terminal commands
 
-The probe never fetches audio or opens ALSA. It simulates transport state so the
-app may show playback and Qobuz may record a play. Position does not advance in
-the backend and tracks do not automatically finish. Selecting the probe can
-move the active Connect session away from your normal speaker.
+Enter one command per line. The commands require exactly one active probe speaker.
+
+| Command | Effect |
+|---|---|
+| `status` | Show upstream and backend state, elapsed time, buffering, current metadata and quality IDs. |
+| `next` | Inspect the prepared track and queue item ID without skipping. |
+| `nearend` | Move the simulated clock to five seconds before the end, preserving pause and buffering. |
+| `end` | Complete a playing track immediately, including any prepared transition. |
+| `buffer` | Toggle low buffer status and freeze or unfreeze the clock. A paused track stays paused. |
+| `error` | Inject a decoder failure, discard the prepared track and report an error upstream. Select another track to recover. |
+| `refresh` | Ask for a fresh URL and display it without restarting playback. Compare the URL IDs to see whether it changed. |
+| `release` | Release the Connect session and clear the silent transport. No radio audio starts. |
+
+The clock uses monotonic time. A track with unknown duration needs `end` to finish.
+The probe simulates gapless callbacks without downloading the next track. It cannot
+measure physical continuity, DAC timing, URL validity or decoded sample accuracy.
+A real engine must also cancel pending starts and reject revoked sessions.
+
+The requested quality is the current upstream ceiling. The resolved quality
+comes from cached Qobuz metadata. IDs are 5 (MP3), 6 (CD), 7 (up to 96 kHz)
+and 27 (up to 192 kHz). Try changing quality in the app during a track and
+compare these IDs with the sample rate and bit depth supplied at handoff.
+A question mark means the corresponding information was unavailable.
+
+**Live tests can affect listening history.** The probe never opens ALSA or
+fetches audio, but upstream reports plays and can advance through an album.
+Selecting the probe can move the active session away from your normal speaker.
 
 Keep the signed URL private. The probe hides it when stdout is redirected.
 Use a terminal without session logging. The upstream web UI listens on port
@@ -56,3 +78,9 @@ reaches terminal output and stays out of redirected output.
 The second test simulates selection, URL refresh, release, a delayed Play
 and fresh selection using the upstream command handler. Discovery and WebSocket
 network startup, metadata responses and listening reports are mocked.
+
+The transport tests exercise a controllable clock and a real timer, including
+pause, seek, buffering, stale timer cancellation, unknown durations, error
+recovery, queue replacement, gapless callbacks and ordinary completion.
+Run the suite before changing the upstream pin and repeat the Pi checks after
+an upgrade. Only the live checks exercise cloud discovery and app behaviour.
