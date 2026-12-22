@@ -18,7 +18,9 @@ from qobuz_proxy import QobuzProxy, load_config
 from qobuz_proxy.backends import BackendTrackMetadata, PlaybackState
 from qobuz_proxy.speaker import Speaker
 
+from audio.decoder import DecoderError
 from audio.pcm import AlsaPcm
+from audio.player import AudioPlayer, PlayableResource
 from qobuz import QobuzSource, loudness_factory
 
 
@@ -28,10 +30,21 @@ class PlaybackTest(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 AlsaPcm(device)
 
+    async def test_nonseekable_resource(self):
+        device = Mock()
+        resource = PlayableResource("https://example.invalid/live", seekable=False, is_live=True)
+        with self.assertRaisesRegex(DecoderError, "seeking"):
+            await AudioPlayer(device).play(resource, 1000, Mock())
+        device.open.assert_not_called()
+
     async def test_transport(self):
         positions = []
 
-        async def play(url, position, started):
+        async def play(resource, position, started):
+            self.assertIsInstance(resource, PlayableResource)
+            self.assertEqual(resource.uri, "url")
+            self.assertEqual(resource.title, "Track")
+            self.assertNotIn("url", repr(resource))
             positions.append(position)
             started()
             await asyncio.Event().wait()
@@ -40,7 +53,7 @@ class PlaybackTest(unittest.IsolatedAsyncioTestCase):
         backend = QobuzSource("test", player, None)
         ended = Mock()
         backend.on_track_ended(ended)
-        await backend.play("url", BackendTrackMetadata("1"))
+        await backend.play("url", BackendTrackMetadata("1", title="Track"))
         player.position_ms = 1200
         await backend.pause()
         self.assertTrue(await backend.resume())
@@ -82,6 +95,8 @@ async def capture():
     async def serve(request):
         if request.path == "/expired":
             raise web.HTTPForbidden()
+        if request.path == "/range":
+            return web.FileResponse("track.flac")
         return web.Response(body=encoded, content_type="audio/flac")
 
     http = web.Application()
@@ -120,8 +135,23 @@ async def capture():
             )
             if actual != expected or await backend.get_position() != 1000:
                 raise AssertionError(f"Sample or position mismatch at {rate} Hz / {bits} bit")
-            print(f"Exact ALSA capture: {rate} Hz / {bits} bit")
-        # Interrupt a live decoder with data still in its pipes. The next
+            # Compare the original executable against exactly the same input.
+            reference = AudioPlayer(AlsaPcm("hw:LOUDNESS_TEST,0"), decoder="flac")
+            await reference.play(PlayableResource(fresh), 0, lambda: None)
+            if Path("out.raw").read_bytes() != expected:
+                raise AssertionError("Reference decoder mismatch")
+
+            # Seek off a FLAC block boundary on disk and over HTTP.
+            Path("track.flac").write_bytes(encoded)
+            offset = 337
+            stride = 4 if bits == 16 else 8
+            suffix = expected[(rate * offset // 1000) * stride:]
+            for uri in ("track.flac", str(server.make_url("/range")), fresh):
+                await backend.player.play(PlayableResource(uri), offset, lambda: None)
+                if Path("out.raw").read_bytes() != suffix:
+                    raise AssertionError(f"Seek mismatch at {rate} Hz from {uri}")
+            print(f"Exact ALSA capture and seek: {rate} Hz / {bits} bit")
+        # Interrupt a live decoder after its first write. The next
         # play must acquire the output and must be the only one reporting EOF.
         ended.clear()
         await backend.play(fresh, BackendTrackMetadata("skip"))

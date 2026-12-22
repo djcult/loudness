@@ -8,4 +8,4 @@ config="$QOBUZPROXY_DATA_DIR/alsa.yaml"
 if [ ! -e "$config" ]; then
     cp alsa.example.yaml "$config"
 fi
-exec uv run python qobuz.py --config "$config" --device "${1:-hw:Interface,0}"
+exec uv run python qobuz.py --config "$config" ${1:+--device "$1"} --decoder "${LOUDNESS_DECODER:-pyav}"

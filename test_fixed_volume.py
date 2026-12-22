@@ -25,9 +25,25 @@ class FixedVolumeTest(unittest.IsolatedAsyncioTestCase):
             sc = playback_config(path).speakers[0]
             self.assertEqual(sc.uuid, "00000000-0000-4000-8000-000000000002")
             self.assertEqual(sc.name, "My streamer")
-            self.assertEqual(sc.audio_device, "loudness")
+            self.assertEqual(sc.audio_device, "hw:Interface,0")
             self.assertTrue(sc.fixed_volume)
             self.assertEqual(path.read_text(), original)
+
+    async def test_output_config_and_override(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "alsa.yaml"
+            for value, expected in [("loudness", "hw:Interface,0"), ("hw:USB,1", "hw:USB,1")]:
+                path.write_text(f"speakers:\n  - backend: local\n    audio_device: {value}\n")
+                config = playback_config(path)
+                app = QobuzProxy(config)
+                component = upstream.Speaker(config.speakers[0], Mock(), "test")._build_component_config()
+                for override in (None, "hw:TEST,0"):
+                    with loudness_factory(app, override) as factory:
+                        backend = await factory.create_from_config(component)
+                        self.assertEqual(backend.player.pcm.device, override or expected)
+            path.write_text("speakers:\n  - backend: local\n    audio_device: plughw:USB,0\n")
+            with self.assertRaises(SystemExit):
+                playback_config(path)
 
     async def test_fixed_on_selection_reconnect_and_reselection(self):
         config = playback_config(Path(__file__).with_name("alsa.example.yaml"))

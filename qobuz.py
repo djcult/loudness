@@ -5,6 +5,7 @@ import asyncio
 import logging
 import shutil
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 
 from qobuz_proxy import QobuzProxy, __version__, load_config, speaker as upstream_speaker
@@ -13,7 +14,7 @@ from qobuz_proxy.cli import setup_logging
 
 from audio.decoder import UrlRejected
 from audio.pcm import AlsaPcm
-from audio.player import FlacPlayer
+from audio.player import AudioPlayer, PlayableResource
 
 log = logging.getLogger("loudness")
 
@@ -27,7 +28,7 @@ class QobuzSource(AudioBackend):
         self.refresh = refresh
         self._task = None
         self._lock = asyncio.Lock()
-        self._url = None
+        self._resource = None
         self._track_id = None
 
     async def connect(self) -> bool:
@@ -56,14 +57,14 @@ class QobuzSource(AudioBackend):
         async def stream():
             try:
                 try:
-                    await self.player.play(self._url, offset_ms, started)
+                    await self.player.play(self._resource, offset_ms, started)
                 except UrlRejected:
                     log.info("Requesting fresh URL for track %s", self._track_id)
                     fresh = await self.refresh(self, self._track_id)
                     if not fresh:
                         raise RuntimeError("Could not renew stream URL")
-                    self._url = fresh
-                    await self.player.play(fresh, offset_ms, started)
+                    self._resource = replace(self._resource, uri=fresh)
+                    await self.player.play(self._resource, offset_ms, started)
             except Exception as exc:
                 self._notify_state_change(PlaybackState.ERROR)
                 if not ready.done():
@@ -87,7 +88,10 @@ class QobuzSource(AudioBackend):
     async def play(self, url: str, metadata: BackendTrackMetadata) -> None:
         async with self._lock:
             await self._cancel()
-            self._url, self._track_id = url, metadata.track_id
+            self._track_id = metadata.track_id
+            self._resource = PlayableResource(
+                uri=url, title=metadata.title, artist=metadata.artist, duration_ms=metadata.duration_ms
+            )
             log.info("Qobuz: %s — %s (track %s)", metadata.artist, metadata.title, self._track_id)
             await self._start(0)
 
@@ -120,7 +124,7 @@ class QobuzSource(AudioBackend):
     async def stop(self, *, next_track_id=None) -> None:
         async with self._lock:
             await self._cancel()
-            self._url = self._track_id = None
+            self._resource = self._track_id = None
             self.player.position_ms = 0
             self._notify_state_change(PlaybackState.STOPPED)
 
@@ -146,9 +150,12 @@ def playback_config(path: Path):
     # Existing play.sh installs have a persisted stub speaker. Preserve its UUID.
     if sc.backend_type == "stub":
         sc.backend_type = "local"
-        sc.audio_device = "loudness"
-    if sc.backend_type != "local" or sc.audio_device != "loudness":
-        raise SystemExit("Expected backend: local and audio_device: loudness")
+        if sc.audio_device == "default":
+            sc.audio_device = "loudness"
+    if sc.audio_device == "loudness":
+        sc.audio_device = "hw:Interface,0"
+    if sc.backend_type != "local" or not sc.audio_device.startswith("hw:"):
+        raise SystemExit("Expected backend: local and an explicit hw: audio_device")
     sc.audio_fixed_volume = True
     if not sc.fixed_volume:
         raise RuntimeError("Qobuz Proxy did not enable fixed volume")
@@ -156,7 +163,7 @@ def playback_config(path: Path):
 
 
 @contextmanager
-def loudness_factory(app: QobuzProxy, device: str):
+def loudness_factory(app: QobuzProxy, device: str | None = None, decoder="pyav"):
     """Scope the upstream 1.9.0 speaker factory override to this app's lifetime."""
     if __version__ != "1.9.0" or getattr(upstream_speaker, "BackendFactory", None) is not BackendFactory:
         raise RuntimeError("Unexpected Qobuz Proxy factory or version. Check the integration tests.")
@@ -171,11 +178,12 @@ def loudness_factory(app: QobuzProxy, device: str):
         @classmethod
         async def create_from_config(cls, config):
             backend = config.backend
-            if backend.type != "local" or backend.local.device != "loudness":
+            if backend.type != "local" or not backend.local.device.startswith("hw:"):
                 return await super().create_from_config(config)
             if not backend.local.fixed_volume:
                 raise RuntimeError("Loudness requires fixed volume")
-            return QobuzSource("Loudness ALSA", FlacPlayer(AlsaPcm(device)), refresh)
+            output = AlsaPcm(device or backend.local.device)
+            return QobuzSource("Loudness ALSA", AudioPlayer(output, decoder), refresh)
 
     # Speaker imports its own reference. Leave the global backend registry alone.
     upstream_speaker.BackendFactory = LoudnessBackendFactory
@@ -185,22 +193,25 @@ def loudness_factory(app: QobuzProxy, device: str):
         upstream_speaker.BackendFactory = BackendFactory
 
 
-async def run(config_path: Path, device: str):
-    if not shutil.which("flac"):
+async def run(config_path: Path, device: str | None, decoder: str):
+    if decoder == "flac" and not shutil.which("flac"):
         raise SystemExit("Install the flac command first (sudo apt install flac).")
-    if not device.startswith("hw:"):
+    if device is not None and not device.startswith("hw:"):
         raise SystemExit("Use an explicit ALSA hw: device, e.g. hw:Interface,0")
     config = playback_config(config_path)
     setup_logging(config.logging.level)
-    log.warning("ALSA %s at fixed full digital level. Set volume on the amplifier.", device)
+    log.warning("ALSA %s at fixed full digital level. Set volume on the amplifier.",
+                device or config.speakers[0].audio_device)
     app = QobuzProxy(config)
-    with loudness_factory(app, device):
+    log.info("Decoder: %s", decoder)
+    with loudness_factory(app, device, decoder):
         await app.run()
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True)
-    parser.add_argument("--device", required=True)
+    parser.add_argument("--device", help="Override the configured hw: output for this run")
+    parser.add_argument("--decoder", choices=("pyav", "flac"), default="pyav")
     args = parser.parse_args()
-    asyncio.run(run(args.config, args.device))
+    asyncio.run(run(args.config, args.device, args.decoder))

@@ -4,7 +4,10 @@
 
 This small player runs Qobuz Connect and audio output in one process.
 `qobuz.py` registers a Qobuz source with unmodified Qobuz Proxy 1.9.0.
-It passes the resolved URL to `audio/player.py`, which has no Qobuz dependency.
+Under ADR-001, the source hands `audio/player.py` a `PlayableResource` containing
+the URI, metadata and playback capabilities. Qobuz owns URL renewal and the
+queue. PyAV opens the resource, and Loudness owns PCM output and timing.
+Only `audio/pyav_decoder.py` uses PyAV types.
 The silent probe remains available separately.
 
 **Lower the amplifier volume before pressing Play.** Output is fixed at full
@@ -14,12 +17,21 @@ Use the Audiolab for volume, even if the app still displays a slider.
 
 ### Fixed volume and upgrades
 
-The ALSA launcher uses upstream's local speaker mode with
-`audio_device: loudness` and `audio_fixed_volume: true`. The device name
-here selects the Loudness backend. The argument to `play.sh` still selects
-the physical ALSA device. Existing `.probe/alsa.yaml` files with `backend: stub`
-are translated in memory at startup, preserving the speaker UUID and name.
-No manual configuration edit is needed. Reselect the speaker after restarting.
+Set `audio_device` on the single speaker in `.probe/alsa.yaml`. The launcher
+creates that file from `alsa.example.yaml` on first run. Keep the existing
+speaker name, UUID, ports and quality. For example, the relevant fields are
+
+```yaml
+    backend: local
+    audio_device: "hw:Interface,0"
+    audio_fixed_volume: true
+```
+
+Use `aplay -l` to identify the hardware. Only direct `hw:` outputs are accepted.
+Older configurations with `backend: stub` or `audio_device: loudness` still
+default to `hw:Interface,0`. The application translates them in memory and
+preserves the speaker identity. A device passed to `sh play.sh hw:USB,0`
+overrides the configured output for that run only.
 
 While the ALSA app runs, `loudness_factory` replaces the factory reference
 in `qobuz_proxy.speaker`. Other devices delegate to the original factory.
@@ -29,7 +41,8 @@ The silent probe keeps its own separate registration.
 
 ### Run on Raspberry Pi OS
 
-Use Git, uv, Python 3.10+, the reference `flac` command and libasound.
+Use Git, uv, Python 3.10+ and libasound. uv installs PyAV. The `flac`
+executable is only needed for the optional reference path and capture tests.
 If the audio tools are missing, run `sudo apt install flac alsa-utils`.
 Check the USB card name with `aplay -l`. Close the silent probe first.
 If the production proxy is running, temporarily stop it to free the hardware.
@@ -38,11 +51,10 @@ If the production proxy is running, temporarily stop it to free the hardware.
 cd ~/src/loudness
 git pull --ff-only
 sudo systemctl stop qobuz-proxy.service
-sh play.sh hw:Interface,0
+sh play.sh
 ```
 
-The device argument defaults to `hw:Interface,0`. Substitute the card name
-reported by ALSA if it differs. Select **Loudness ALSA** in Qobuz and play
+Check the output and decoder printed at startup. Select **Loudness ALSA** in Qobuz and play
 a lossless track. The launcher shares the silent probe's credential cache
 and ports, with separate settings in `.probe/alsa.yaml`. If necessary,
 sign in via [the local web UI](http://streamer.local:18689/).
@@ -54,24 +66,31 @@ Press Ctrl+C to exit. If you stopped the production service, restore it with
 
 ### Signal path and limitations
 
-- The reference decoder reads native FLAC from HTTP and emits signed integer
-  PCM. ALSA must accept the stream's rate, channels and exact sample format.
-  There is no software gain, DSP, mixing, dithering or resampling.
-- 16-bit samples use S16_LE. 24-bit samples occupy the high 24 bits of S32_LE
-  with eight zero low bits. There is no fallback to a mixer or a lower rate.
-- The backend reports playback after the first write and waits for ALSA to
-  drain before signalling completion. The position estimate subtracts ALSA's
-  reported delay. Pause closes the device. Seek and resume decode from
-  the start and discard earlier frames, so long seeks can take time.
-  Startup times out after 30 seconds. HTTP 401/403 triggers one URL refresh.
-- This version supports native FLAC only. No MP3, gapless audio, spectrum
-  monitor or radio playback. Probe commands apply only to the silent mode.
+- PyAV decodes off the event loop. Each ALSA write finishes before the player
+  pulls the next PCM block. There is no unbounded queue. Network stalls can
+  delay cancellation until a blocking read returns.
+- FLAC uses packed integer samples at native rate with no DSP, gain or
+  resampling. 16-bit samples use S16_LE. PyAV puts 24-bit samples in the high
+  bits of S32_LE. A 32-bit container in the log is expected for 24-bit music.
+  Other codecs may require sample format conversion, e.g. planar float to S32.
+- The first successful write starts playback reporting. ALSA delay is deducted
+  from the position estimate. Pause closes the device. Seek and resume trim
+  decoded samples after a backwards seek. Where seeking fails, the decoder
+  can restart and discard earlier frames. An initial 401/403 triggers one
+  request for a fresh URL.
+- Qobuz is the only live source in this MVP. Local files are exercised by tests.
+  No playlist browser, radio controls, DSP, spectrum or gapless audio yet.
+
+For comparison, stop the player and run `LOUDNESS_DECODER=flac sh play.sh`
+to use the previous FLAC-only subprocess with the same output device.
+An ordinary `sh play.sh` selects PyAV again.
 
 Run `uv run python -m unittest -v` to test both modes. With flac and libasound
 installed, the audio test serves generated FLAC over loopback and compares
 captured ALSA bytes to the original integers using a private file output.
-It tests URL renewal, cancellation and reopening without touching your DAC.
-The decoder and PCM writer are adapted from
+It checks both decoders and PyAV seeks on disk and over HTTP with and without
+byte ranges. It also exercises URL renewal and reopening without touching your DAC.
+The reference decoder and PCM writer are adapted from
 [djcult/qobuz-proxy](https://github.com/djcult/qobuz-proxy/tree/28547f6659e22298efc8e0c8150917a6f494c08e/qobuz_proxy/backends/alsa)
 under the [MIT licence](audio/LICENSE).
 

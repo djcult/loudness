@@ -1,7 +1,8 @@
-"""Play one native FLAC stream. The caller supplies the URL and owns the queue."""
+"""Play one resource. The caller supplies its URI and owns the queue."""
 
 import asyncio
 import logging
+from dataclasses import dataclass, field
 
 from .decoder import DecoderError, FlacProcessDecoder
 from .pcm import PcmDevice, PcmFormat
@@ -19,12 +20,25 @@ async def _call(function, *args):
         raise
 
 
-class FlacPlayer:
-    def __init__(self, pcm: PcmDevice):
+@dataclass(frozen=True)
+class PlayableResource:
+    uri: str = field(repr=False)
+    title: str = ""
+    artist: str = ""
+    duration_ms: int = 0
+    seekable: bool = True
+    is_live: bool = False
+
+
+class AudioPlayer:
+    def __init__(self, pcm: PcmDevice, decoder: str = "pyav"):
+        self.decoder = decoder
         self.pcm = pcm
         self.position_ms = 0
 
-    async def play(self, url: str, offset_ms: int, on_started) -> None:
+    async def play(self, resource: PlayableResource, offset_ms: int, on_started) -> None:
+        if offset_ms and not resource.seekable:
+            raise DecoderError("Resource does not support seeking")
         self.position_ms = offset_ms
         rate = frames = 0
         complete = False
@@ -33,8 +47,8 @@ class FlacPlayer:
             nonlocal rate
             rate = fmt.sample_rate
             await _call(self.pcm.open, fmt)
-            log.info("Native PCM: %d Hz, %d-bit, %d channels",
-                     rate, fmt.bits_per_sample, fmt.channels)
+            log.info("%s PCM: %d Hz, %d-bit container, %d channels",
+                     self.decoder, rate, fmt.bits_per_sample, fmt.channels)
 
         def write(data):
             count = self.pcm.write(data)
@@ -49,9 +63,29 @@ class FlacPlayer:
             self.position_ms = offset_ms + max(0, frames - delay) * 1000 // rate
 
         try:
-            await FlacProcessDecoder().decode(
-                url, skip_ms=offset_ms, on_format=configure, on_pcm=consume
-            )
+            if self.decoder == "flac":
+                await FlacProcessDecoder().decode(
+                    resource.uri, skip_ms=offset_ms, on_format=configure, on_pcm=consume
+                )
+            else:
+                from .pyav_decoder import decode
+
+                blocks = decode(resource.uri, offset_ms)
+                output = None
+                try:
+                    # ALSA backpressure limits this MVP to one decoded block in flight.
+                    while (block := await _call(next, blocks, None)) is not None:
+                        fmt, data = block
+                        if not data:
+                            continue
+                        if output is None:
+                            await configure(fmt)
+                            output = fmt
+                        elif fmt != output:
+                            raise DecoderError("PCM format changed during playback")
+                        await consume(data)
+                finally:
+                    await _call(blocks.close)
             if not frames:
                 raise DecoderError("No samples at the requested position")
             await _call(self.pcm.drain)
