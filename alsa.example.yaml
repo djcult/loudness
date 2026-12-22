@@ -3,6 +3,8 @@ server:
 speakers:
   - name: Loudness ALSA
     device_type: streamer
-    backend: stub
+    backend: local
+    audio_device: loudness
+    audio_fixed_volume: true
     http_port: 18690
     max_quality: 27

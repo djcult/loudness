@@ -15,11 +15,11 @@ from unittest.mock import AsyncMock, Mock
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 from qobuz_proxy import QobuzProxy, load_config
-from qobuz_proxy.backends import BackendFactory, BackendTrackMetadata, PlaybackState
+from qobuz_proxy.backends import BackendTrackMetadata, PlaybackState
 from qobuz_proxy.speaker import Speaker
 
 from audio.pcm import AlsaPcm
-from qobuz import QobuzSource, register
+from qobuz import QobuzSource, loudness_factory
 
 
 class PlaybackTest(unittest.IsolatedAsyncioTestCase):
@@ -91,10 +91,10 @@ async def capture():
         app = QobuzProxy(config)
         speaker = Speaker(config.speakers[0], Mock(), "test")
         app._speakers.append(speaker)
-        register(app, "hw:LOUDNESS_TEST,0")
-        speaker._backend = backend = await BackendFactory.create_from_config(
-            speaker._build_component_config()
-        )
+        with loudness_factory(app, "hw:LOUDNESS_TEST,0") as factory:
+            speaker._backend = backend = await factory.create_from_config(
+                speaker._build_component_config()
+            )
         fresh = str(server.make_url("/track"))
         refresh = AsyncMock(return_value=fresh)
         speaker._metadata_service = Mock(refresh_streaming_url=refresh)

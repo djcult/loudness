@@ -8,8 +8,24 @@ It passes the resolved URL to `audio/player.py`, which has no Qobuz dependency.
 The silent probe remains available separately.
 
 **Lower the amplifier volume before pressing Play.** Output is fixed at full
-digital level. The Qobuz app may show a volume slider, but it cannot attenuate
-the samples. Use the Audiolab for volume.
+digital level. Loudness advertises device-controlled volume to Qobuz Connect.
+The upstream player ignores remote volume requests and reports 100%.
+Use the Audiolab for volume, even if the app still displays a slider.
+
+### Fixed volume and upgrades
+
+The ALSA launcher uses upstream's local speaker mode with
+`audio_device: loudness` and `audio_fixed_volume: true`. The device name
+here selects the Loudness backend. The argument to `play.sh` still selects
+the physical ALSA device. Existing `.probe/alsa.yaml` files with `backend: stub`
+are translated in memory at startup, preserving the speaker UUID and name.
+No manual configuration edit is needed. Reselect the speaker after restarting.
+
+While the ALSA app runs, `loudness_factory` replaces the factory reference
+in `qobuz_proxy.speaker`. Other devices delegate to the original factory.
+The override is restored on exit. This depends on upstream 1.9.0 internals.
+Review the version guard and run the protocol and PCM tests before upgrading.
+The silent probe keeps its own separate registration.
 
 ### Run on Raspberry Pi OS
 

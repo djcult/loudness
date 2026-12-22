@@ -4,10 +4,11 @@ import argparse
 import asyncio
 import logging
 import shutil
+from contextlib import contextmanager
 from pathlib import Path
 
-from qobuz_proxy import QobuzProxy, load_config
-from qobuz_proxy.backends import AudioBackend, BackendRegistry, BackendTrackMetadata, PlaybackState
+from qobuz_proxy import QobuzProxy, __version__, load_config, speaker as upstream_speaker
+from qobuz_proxy.backends import AudioBackend, BackendFactory, BackendTrackMetadata, PlaybackState
 from qobuz_proxy.cli import setup_logging
 
 from audio.decoder import UrlRejected
@@ -137,18 +138,51 @@ class QobuzSource(AudioBackend):
         return 100
 
 
-def register(app: QobuzProxy, device: str) -> None:
+def playback_config(path: Path):
+    config = load_config(path)
+    if len(config.speakers) != 1:
+        raise SystemExit("Configure exactly one Loudness speaker")
+    sc = config.speakers[0]
+    # Existing play.sh installs have a persisted stub speaker. Preserve its UUID.
+    if sc.backend_type == "stub":
+        sc.backend_type = "local"
+        sc.audio_device = "loudness"
+    if sc.backend_type != "local" or sc.audio_device != "loudness":
+        raise SystemExit("Expected backend: local and audio_device: loudness")
+    sc.audio_fixed_volume = True
+    if not sc.fixed_volume:
+        raise RuntimeError("Qobuz Proxy did not enable fixed volume")
+    return config
+
+
+@contextmanager
+def loudness_factory(app: QobuzProxy, device: str):
+    """Scope the upstream 1.9.0 speaker factory override to this app's lifetime."""
+    if __version__ != "1.9.0" or getattr(upstream_speaker, "BackendFactory", None) is not BackendFactory:
+        raise RuntimeError("Unexpected Qobuz Proxy factory or version. Check the integration tests.")
+
     async def refresh(source, track_id):
         for speaker in app._speakers:
             if speaker._backend is source:
                 return await speaker._metadata_service.refresh_streaming_url(track_id)
         return None
 
-    class AlsaSource(QobuzSource):
-        def __init__(self, name):
-            super().__init__(name, FlacPlayer(AlsaPcm(device)), refresh)
+    class LoudnessBackendFactory(BackendFactory):
+        @classmethod
+        async def create_from_config(cls, config):
+            backend = config.backend
+            if backend.type != "local" or backend.local.device != "loudness":
+                return await super().create_from_config(config)
+            if not backend.local.fixed_volume:
+                raise RuntimeError("Loudness requires fixed volume")
+            return QobuzSource("Loudness ALSA", FlacPlayer(AlsaPcm(device)), refresh)
 
-    BackendRegistry.register("stub", AlsaSource)
+    # Speaker imports its own reference. Leave the global backend registry alone.
+    upstream_speaker.BackendFactory = LoudnessBackendFactory
+    try:
+        yield LoudnessBackendFactory
+    finally:
+        upstream_speaker.BackendFactory = BackendFactory
 
 
 async def run(config_path: Path, device: str):
@@ -156,14 +190,12 @@ async def run(config_path: Path, device: str):
         raise SystemExit("Install the flac command first (sudo apt install flac).")
     if not device.startswith("hw:"):
         raise SystemExit("Use an explicit ALSA hw: device, e.g. hw:Interface,0")
-    config = load_config(config_path)
-    if len(config.speakers) != 1 or config.speakers[0].backend_type != "stub":
-        raise SystemExit("Configure one Loudness speaker with backend: stub")
+    config = playback_config(config_path)
     setup_logging(config.logging.level)
     log.warning("ALSA %s at fixed full digital level. Set volume on the amplifier.", device)
     app = QobuzProxy(config)
-    register(app, device)
-    await app.run()
+    with loudness_factory(app, device):
+        await app.run()
 
 
 if __name__ == "__main__":
