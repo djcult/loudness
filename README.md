@@ -141,7 +141,7 @@ diagnostic option. PyAV is the default, and radio always uses PyAV.
 | Unified state and events | Internal Python facade, source adapters, capability-aware commands, immutable snapshots and latest-state subscriptions implemented. |
 | Control endpoints | Console implemented. Stream Deck, IR receiver and web/API endpoints planned. |
 | Audio observers | Planned. Add non-blocking PCM observation for spectrum visualisation, without degrading the playback path. |
-| Deployment | Experimental branch and launchers. Service configuration, packaging, long-running resilience and observability remain. |
+| Deployment | Main branch and MVP launcher. Service configuration, packaging, long-running resilience and observability remain. |
 
 The internal control boundary allows hardware and UI endpoints to work
 consistently across sources. Next, add non-blocking PCM observation for spectrum
@@ -160,7 +160,7 @@ tests require the `flac` command; radio codec fixture tests use `ffmpeg`.
 sudo apt install alsa-utils flac ffmpeg
 cd ~/src/loudness
 git fetch origin
-git switch experiment/dsp
+git switch main
 git pull --ff-only
 sh mvp.sh
 ```
