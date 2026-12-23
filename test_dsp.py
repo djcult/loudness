@@ -1,0 +1,125 @@
+import asyncio
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import AsyncMock, Mock, patch
+
+from audio.dsp import Band, DspOutput, DspSettings, Profile, load_dsp
+from audio.pcm import PcmFormat
+from sources import SourceManager
+
+
+class DspTest(unittest.TestCase):
+    def setUp(self):
+        self.settings = load_dsp(Path(__file__).with_name("dsp.example.yaml"))
+        self.fmt = PcmFormat(48000, 2, 32)
+
+    def test_bypass_does_not_load_eq_or_copy_bytes(self):
+        pcm = Mock()
+        output = DspOutput(pcm, self.settings)
+        data = bytes(range(32))
+        with patch.dict(sys.modules, {"audio.eq": None}):
+            output.open(self.fmt)
+            output.write(data)
+            self.assertIs(pcm.write.call_args.args[0], data)
+            output.close()
+
+    def test_original_profile(self):
+        profile = self.settings.profiles["loudness"]
+        self.assertEqual(profile.preamp_db, -5)
+        self.assertEqual([(b.type, b.frequency_hz, b.gain_db, b.slope) for b in profile.filters],
+                         [("low_shelf", 120, 4, .5), ("high_shelf", 3500, 1, .5)])
+
+    def test_frequency_response(self):
+        import numpy as np
+        from scipy.signal import sosfreqz
+        from audio.eq import coefficients
+        for rate in (44100, 48000, 96000, 192000):
+            for band, expected in [(Band("low_shelf", 120, 4), [4, 2, 0]),
+                                   (Band("high_shelf", 3500, 1), [0, .5, 1]),
+                                   (Band("peak", 1000, -6, q=2), [0, -6, 0])]:
+                _, response = sosfreqz([coefficients(band, rate)], worN=[1, band.frequency_hz, rate/2-1], fs=rate)
+                np.testing.assert_allclose(20*np.log10(abs(response)), expected, atol=.01)
+
+    def test_filter_history_and_channels(self):
+        import numpy as np
+        from audio.eq import EqStream, encode, decode
+        rng = np.random.default_rng(42)
+        data = np.zeros((10000, 2))
+        data[:, 0] = rng.integers(-1000000, 1000000, len(data))
+        for bits in (16, 24, 32):
+            fmt = PcmFormat(48000, 2, bits)
+            raw = encode(data / (64 if bits == 16 else 1), bits)
+            whole = EqStream(fmt, self.settings.profiles, "loudness").process(raw, "loudness")
+            split = EqStream(fmt, self.settings.profiles, "loudness")
+            stride = 2 * bits // 8
+            parts = [split.process(raw[i:i+437*stride], "loudness") for i in range(0,len(raw),437*stride)]
+            self.assertEqual(whole, b"".join(parts))
+            self.assertTrue(np.all(decode(whole, fmt)[:, 1] == 0))
+            self.assertNotEqual(whole, raw)
+
+    def test_live_toggle_crossfade_and_exact_tail(self):
+        import numpy as np
+        from audio.eq import encode, decode
+        self.settings.profiles["test"] = Profile(-6, ())
+        self.settings.selected = "test"
+        pcm = Mock()
+        output = DspOutput(pcm, self.settings)
+        output.open(self.fmt)
+        raw = encode(np.full((1920, 2), 1000000), 32)
+        self.settings.enabled = True
+        output.write(raw)
+        wet = decode(pcm.write.call_args.args[0], self.fmt)
+        self.assertGreater(wet[0,0], 990000)
+        self.assertAlmostEqual(wet[-1,0], 501187, delta=1)
+        self.settings.enabled = False
+        output.write(raw)
+        turned_off = pcm.write.call_args.args[0]
+        self.assertEqual(turned_off[960*8:], raw[960*8:])
+        self.assertGreater(decode(turned_off, self.fmt)[0,0], 501187)
+        self.assertIsNone(output.stream)
+        output.write(raw)
+        self.assertIs(pcm.write.call_args.args[0], raw)
+
+    def test_live_profile_change(self):
+        import numpy as np
+        from audio.eq import EqStream, encode, decode
+        profiles = {"a": Profile(-6, ()), "b": Profile(-12, ())}
+        stream = EqStream(self.fmt, profiles, "a")
+        raw = encode(np.full((1920, 2), 1000000), 32)
+        before = decode(stream.process(raw, "a"), self.fmt)
+        self.assertAlmostEqual(before[-1, 0], 501187, delta=1)
+        halfway = decode(stream.process(raw[:480*8], "b"), self.fmt)
+        after = decode(stream.process(raw[480*8:], "b"), self.fmt)
+        self.assertAlmostEqual(halfway[-1, 0], (501187+251189)/2, delta=2)
+        self.assertAlmostEqual(after[-1, 0], 251189, delta=1)
+        self.assertEqual(set(stream.filters), {"b"})
+
+    def test_enabled_at_open_and_clipping(self):
+        import numpy as np
+        from audio.eq import encode, decode
+        self.settings.enabled = True
+        self.settings.selected = "test"
+        self.settings.profiles["test"] = Profile(-6, ())
+        pcm = Mock()
+        output = DspOutput(pcm, self.settings)
+        output.open(self.fmt)
+        output.write(encode(np.full((100,2), 1000000), 32))
+        self.assertEqual(decode(pcm.write.call_args.args[0], self.fmt)[0,0], 501187)
+        for bits in (16,24,32):
+            fmt = PcmFormat(48000, 2, bits)
+            raw = encode(np.array([[1e20, -1e20]]), bits)
+            self.assertEqual(list(decode(raw, fmt)[0]), [2**(bits-1)-1, -2**(bits-1)])
+
+
+class DspRoutingTest(unittest.IsolatedAsyncioTestCase):
+    async def test_command_works_for_both_sources(self):
+        settings = load_dsp(Path(__file__).with_name("dsp.example.yaml"))
+        manager = SourceManager(Mock(), {}, AsyncMock(), dsp=settings)
+        command = AsyncMock()
+        await manager.command("dsp on", command)
+        self.assertEqual(settings.active, "loudness")
+        manager.active = "radio"
+        await manager.command("dsp toggle", command)
+        self.assertIsNone(settings.active)
+        command.assert_not_awaited()

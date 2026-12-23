@@ -1,5 +1,31 @@
 # Loudness
 
+## Optional DSP
+
+Run `sh mvp.sh` as before. DSP is disabled by default and the original integer
+PCM bytes go directly to ALSA. Type `dsp on` while playing Qobuz or radio
+to enable the loudness preset. Type `dsp off` to return to bit-perfect
+bypass, `dsp toggle` to switch, and `dsp` to show the selected profile.
+
+The first run copies `dsp.example.yaml` to `.probe/dsp.yaml`. Edit this file
+to change or add named profiles, then restart. The original proxy preset has
+-5 dB preamp, +4 dB low shelf at 120 Hz and +1 dB high shelf at 3500 Hz,
+both slope 0.5. Filters can be cascaded in any order: `low_shelf`,
+`high_shelf` (with `slope`), and `peak` (with `q`). Type `dsp <profile>`
+to select and enable a named profile. Set `enabled: true` in your configuration
+to start with the selected profile enabled.
+
+The stage uses sample-rate-specific biquads, float64 processing and a 20 ms
+crossfade when toggling or changing profiles. Output stays at the native
+rate and PCM container depth. A new open/seek resets filter state; gapless
+joins keep it. No mixer or resampling is introduced. Use sufficient negative
+preamp to avoid clipping (the final integer output saturates). A filter must
+be below the current sample rate's Nyquist frequency. Enabled DSP modifies
+the samples; fully disabled DSP does not import NumPy/SciPy or process samples.
+The first activation can take longer while loading the numeric libraries in a background worker.
+Runtime toggle resets to configuration on restart. See [ADR-004](docs/adr-004.md). The Pi listening test
+remains necessary to check performance and audible transitions.
+
 ## Two-source MVP — ADR-003
 
 Run `sh mvp.sh` as before. The first run creates `.probe/radio.yaml` from
@@ -163,7 +189,7 @@ Press Ctrl+C to exit. If you stopped the production service, restore it with
   can restart and discard earlier frames. An initial 401/403 triggers one
   request for a fresh URL.
 - Qobuz is the only live source in this MVP. Local files are exercised by tests.
-  No playlist browser, radio controls, DSP or spectrum yet.
+  No playlist browser or spectrum yet. The integrated MVP adds radio and optional DSP.
 
 ### Gapless experiment (PyAV)
 

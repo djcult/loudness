@@ -20,6 +20,7 @@ from qobuz_proxy.backends import BackendTrackMetadata, PlaybackState
 from qobuz_proxy.speaker import Speaker
 
 from audio.decoder import DecoderError
+from audio.dsp import DspOutput, load_dsp
 from audio.pcm import AlsaPcm, PcmFormat
 from audio.player import AudioPlayer, PlayableResource
 from qobuz import QobuzSource, loudness_factory
@@ -153,6 +154,8 @@ async def capture():
             speaker._backend = backend = await factory.create_from_config(
                 speaker._build_component_config()
             )
+        settings = load_dsp(Path(__file__).with_name("dsp.example.yaml"))
+        backend.player.pcm = DspOutput(backend.player.pcm, settings)
         fresh = str(server.make_url("/track"))
         refresh = AsyncMock(return_value=fresh)
         speaker._metadata_service = Mock(refresh_streaming_url=refresh)
@@ -240,6 +243,20 @@ async def capture():
         await asyncio.wait_for(ended.wait(), 5)
         if Path("out.raw").read_bytes() != expected:
             raise AssertionError("Replacement audio corrupted after skip")
+        settings.enabled = True
+        ended.clear()
+        await backend.play(fresh, BackendTrackMetadata("eq"))
+        await asyncio.wait_for(ended.wait(), 5)
+        from audio.eq import EqStream
+        wet = EqStream(PcmFormat(rate, 2, 32), settings.profiles, "loudness").process(expected, "loudness")
+        if wet == expected or Path("out.raw").read_bytes() != wet:
+            raise AssertionError("Enabled DSP capture mismatch")
+        settings.enabled = False
+        ended.clear()
+        await backend.play(fresh, BackendTrackMetadata("dry"))
+        await asyncio.wait_for(ended.wait(), 5)
+        if Path("out.raw").read_bytes() != expected:
+            raise AssertionError("DSP bypass capture mismatch")
         refresh.assert_awaited_once_with("44100")
         await backend.disconnect()
 

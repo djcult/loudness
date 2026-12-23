@@ -13,6 +13,7 @@ from qobuz_proxy.auth import QobuzAPIClient
 from controller import Controller, read_commands
 from qobuz import QobuzSource, create_app, loudness_factory
 from audio.pcm import AlsaPcm
+from audio.dsp import DspOutput, load_dsp
 from sources import SourceManager, load_stations
 
 
@@ -173,7 +174,8 @@ async def run(args):
                 finally:
                     await backend.stop()
 
-    pcm = AlsaPcm(args.device or app._config.speakers[0].audio_device)
+    dsp = load_dsp(args.dsp)
+    pcm = DspOutput(AlsaPcm(args.device or app._config.speakers[0].audio_device), dsp)
     def renderer_session():
         for speaker in app._speakers:
             handler = speaker._playback_handler
@@ -181,8 +183,9 @@ async def run(args):
                 return handler, handler._generation
         return None
 
-    sources = SourceManager(pcm, load_stations(args.radio), stop_qobuz, renderer_session)
+    sources = SourceManager(pcm, load_stations(args.radio), stop_qobuz, renderer_session, dsp)
     print("Sources: qobuz, radio <preset>, radio (list presets), source (current source).")
+    dsp.command("dsp")
     with loudness_factory(app, args.device, args.decoder, sources):
         await orchestrate(app, service, interactive=sys.stdin.isatty(), sources=sources)
 
@@ -192,5 +195,6 @@ if __name__ == "__main__":
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--device")
     parser.add_argument("--radio", type=Path, default=Path("radio.example.yaml"))
+    parser.add_argument("--dsp", type=Path, default=Path("dsp.example.yaml"))
     parser.add_argument("--decoder", choices=("pyav", "flac"), default="pyav")
     asyncio.run(run(parser.parse_args()))

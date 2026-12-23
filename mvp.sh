@@ -12,4 +12,8 @@ radio="$QOBUZPROXY_DATA_DIR/radio.yaml"
 if [ ! -e "$radio" ]; then
     cp radio.example.yaml "$radio"
 fi
-exec uv run python main.py --config "$config" --radio "$radio" ${1:+--device "$1"} --decoder "${LOUDNESS_DECODER:-pyav}"
+dsp="$QOBUZPROXY_DATA_DIR/dsp.yaml"
+if [ ! -e "$dsp" ]; then
+    cp dsp.example.yaml "$dsp"
+fi
+exec uv run python main.py --config "$config" --radio "$radio" --dsp "$dsp" ${1:+--device "$1"} --decoder "${LOUDNESS_DECODER:-pyav}"

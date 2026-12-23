@@ -1,0 +1,15 @@
+# Default bypass keeps Qobuz PCM bit-perfect. Enable at runtime with dsp on.
+enabled: false
+profile: loudness
+profiles:
+  loudness:
+    preamp_db: -5.0
+    filters:
+      - type: low_shelf
+        frequency_hz: 120
+        gain_db: 4.0
+        slope: 0.5
+      - type: high_shelf
+        frequency_hz: 3500
+        gain_db: 1.0
+        slope: 0.5

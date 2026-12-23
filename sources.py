@@ -1,6 +1,7 @@
 """Own source selection and serialise handovers of the physical PCM output."""
 
 import asyncio
+import importlib
 import logging
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -29,8 +30,9 @@ def load_stations(path: Path):
 
 
 class SourceManager:
-    def __init__(self, pcm, stations, stop_qobuz, renderer_session=lambda: None):
+    def __init__(self, pcm, stations, stop_qobuz, renderer_session=lambda: None, dsp=None):
         self.pcm = pcm
+        self.dsp = dsp
         self.stations = stations
         self.stop_qobuz = stop_qobuz
         self.renderer_session = renderer_session
@@ -119,7 +121,14 @@ class SourceManager:
             await self._stop_radio()
 
     async def command(self, line, qobuz_command):
-        if line == "radio":
+        if self.dsp and (line == "dsp" or line.startswith("dsp ")):
+            value = line.removeprefix("dsp").strip()
+            if value == "on" or value in self.dsp.profiles or (value == "toggle" and not self.dsp.enabled):
+                # Load libraries before changing live audio state, away from
+                # both the event loop and the PCM write worker.
+                await asyncio.to_thread(importlib.import_module, "audio.eq")
+            self.dsp.command(line)
+        elif line == "radio":
             self.list_stations()
         elif line.startswith("radio "):
             await self.select_radio(line.split(maxsplit=1)[1])

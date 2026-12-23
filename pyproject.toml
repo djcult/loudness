@@ -4,6 +4,8 @@ version = "0.1.0"
 requires-python = ">=3.10"
 dependencies = [
     "aiohttp>=3.9.0",
+    "numpy>=1.26",
+    "scipy>=1.12",
     "av==19.1.0; python_version >= '3.12'",
     "av==16.1.0; python_version < '3.12'",
     "qobuz-proxy @ git+https://github.com/leolobato/qobuz-proxy.git@9d04c29dd658df045d231fbf3a05325af14713cf",
