@@ -174,7 +174,14 @@ async def run(args):
                     await backend.stop()
 
     pcm = AlsaPcm(args.device or app._config.speakers[0].audio_device)
-    sources = SourceManager(pcm, load_stations(args.radio), stop_qobuz)
+    def renderer_session():
+        for speaker in app._speakers:
+            handler = speaker._playback_handler
+            if handler and handler._active:
+                return handler, handler._generation
+        return None
+
+    sources = SourceManager(pcm, load_stations(args.radio), stop_qobuz, renderer_session)
     print("Sources: qobuz, radio <preset>, radio (list presets), source (current source).")
     with loudness_factory(app, args.device, args.decoder, sources):
         await orchestrate(app, service, interactive=sys.stdin.isatty(), sources=sources)

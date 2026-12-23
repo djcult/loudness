@@ -19,9 +19,11 @@ changing the code. Restart to reload the file. Qobuz is selected at startup.
 The presets are lounge, salad, radiotrance, lapfox, bfm and isekoi.
 Radio always uses PyAV; the optional FLAC subprocess remains available for
 Qobuz. The same explicit ALSA hw device is shared exclusively between sources.
-To prevent delayed renderer commands stealing audio from radio, switch back
-with `qobuz` before pressing Play in the Qobuz app. The app may otherwise
-report a playback error. See [ADR-003](docs/adr-003.md).
+While radio is playing, press Play in the Qobuz app to switch back automatically
+if Loudness ALSA is still the active renderer on the same connection.
+The source manager ignores older queued commands, playback messages arriving
+during the initial handover, and Play snapshots on a reconnected renderer.
+If the automatic switch is unavailable, type `qobuz` and press Play again. See [ADR-003](docs/adr-003.md).
 
 ## Integrated MVP — ADR-002
 

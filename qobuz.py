@@ -11,6 +11,9 @@ from pathlib import Path
 from qobuz_proxy import QobuzProxy, __version__, load_config, speaker as upstream_speaker
 from qobuz_proxy.backends import AudioBackend, BackendFactory, BackendTrackMetadata, PlaybackState
 from qobuz_proxy.cli import setup_logging
+from qobuz_proxy.playback.command_handler import (
+    PlaybackCommandHandler, MSG_TYPE_SET_STATE, _is_sentinel,
+)
 
 from audio.decoder import UrlRejected
 from audio.pcm import AlsaPcm
@@ -197,6 +200,51 @@ def playback_config(path: Path):
     return config
 
 
+def source_command_handler(sources):
+    """Scope source selection to renderer SET_STATE arrival, before async loading."""
+    class SourcePlaybackCommandHandler(PlaybackCommandHandler):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self._stop_revision = 0
+
+        def dispatch_message(self, msg_type, message):
+            if msg_type != MSG_TYPE_SET_STATE or not message.HasField("srvrRndrSetState"):
+                return super().dispatch_message(msg_type, message)
+            state = message.srvrRndrSetState
+            playing = state.playingState if state.HasField("playingState") else None
+            if playing in (1, 3):
+                self._stop_revision += 1
+            revision = self._stop_revision
+            epoch = sources.epoch
+            generation = self._generation
+            mode = sources.active
+            active = self._active
+
+            def valid():
+                return (self._active and self._generation == generation
+                        and self._stop_revision == revision
+                        and sources.epoch == epoch)
+
+            async def dispatch():
+                if sources.epoch != epoch:
+                    return
+                if mode == "radio" and playing == 2:
+                    if not active or (state.HasField("currentQueueItem")
+                                      and _is_sentinel(state.currentQueueItem)):
+                        return
+                    if not state.HasField("currentQueueItem") and self.player.current_track is None:
+                        return
+                    if not await sources.remote_play(epoch, (self, generation), valid):
+                        return
+                elif mode == "switching" and playing == 2:
+                    return
+                await self.handle_message(msg_type, message, generation)
+
+            return asyncio.create_task(dispatch())
+
+    return SourcePlaybackCommandHandler
+
+
 @contextmanager
 def loudness_factory(app: QobuzProxy, device: str | None = None, decoder="pyav", sources=None):
     """Scope the upstream 1.9.0 speaker factory override to this app's lifetime."""
@@ -223,10 +271,14 @@ def loudness_factory(app: QobuzProxy, device: str | None = None, decoder="pyav",
 
     # Speaker imports its own reference. Leave the global backend registry alone.
     upstream_speaker.BackendFactory = LoudnessBackendFactory
+    original_handler = upstream_speaker.PlaybackCommandHandler
+    if sources:
+        upstream_speaker.PlaybackCommandHandler = source_command_handler(sources)
     try:
         yield LoudnessBackendFactory
     finally:
         upstream_speaker.BackendFactory = BackendFactory
+        upstream_speaker.PlaybackCommandHandler = original_handler
 
 
 def create_app(config_path: Path, device: str | None, decoder: str):

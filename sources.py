@@ -29,10 +29,13 @@ def load_stations(path: Path):
 
 
 class SourceManager:
-    def __init__(self, pcm, stations, stop_qobuz):
+    def __init__(self, pcm, stations, stop_qobuz, renderer_session=lambda: None):
         self.pcm = pcm
         self.stations = stations
         self.stop_qobuz = stop_qobuz
+        self.renderer_session = renderer_session
+        self.radio_session = None
+        self.epoch = 0
         self.active = "qobuz"
         self.station = None
         self.radio_player = AudioPlayer(pcm)
@@ -75,20 +78,43 @@ class SourceManager:
             print("Unknown station. Type radio for the preset list.")
             return
         async with self.lock:
+            self.epoch += 1
             if self.active != "radio":
                 self.active = "switching"
                 await self.stop_qobuz()
                 self.active = "radio"
+                self.radio_session = self.renderer_session()
             await self._start_radio(station)
+
+    async def remote_play(self, epoch, session, valid):
+        """Accept a PLAYING instruction received after the radio handover."""
+        async with self.lock:
+            if epoch != self.epoch or not valid():
+                return False
+            if self.active == "qobuz":
+                return True
+            if self.active != "radio" or session != self.radio_session:
+                return False
+            was_playing = self.radio_task is not None and not self.radio_task.done()
+            await self._stop_radio()
+            if not valid():
+                if was_playing:
+                    await self._start_radio(self.station)
+                return False
+            self.active = "qobuz"
+            print("Qobuz Play received. Switched source to Qobuz.")
+            return True
 
     async def select_qobuz(self):
         async with self.lock:
+            self.epoch += 1
             await self._stop_radio()
             self.active = "qobuz"
             print("Qobuz selected. Start playback from the app or type play.")
 
     async def shutdown(self):
         async with self.lock:
+            self.epoch += 1
             self.active = "stopped"
             await self._stop_radio()
 
@@ -110,6 +136,7 @@ class SourceManager:
                     if self.radio_task is None or self.radio_task.done():
                         await self._start_radio(self.station)
                 else:
+                    self.epoch += 1
                     keys = list(self.stations)
                     index = keys.index(self.station)
                     await self._start_radio(keys[(index + (1 if line == "next" else -1)) % len(keys)])

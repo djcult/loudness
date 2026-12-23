@@ -1,0 +1,117 @@
+import asyncio
+import unittest
+from unittest.mock import AsyncMock, Mock
+
+from audio.player import PlayableResource
+from qobuz import source_command_handler
+from qobuz_proxy.proto import payload
+from sources import SourceManager
+
+
+def state(playing=None, track=None):
+    msg = payload.QConnectMessage(messageType=41)
+    data = msg.srvrRndrSetState
+    data.SetInParent()
+    if playing is not None:
+        data.playingState = playing
+    if track is not None:
+        data.currentQueueItem.trackId = track
+        data.currentQueueItem.queueItemId = 10
+    return msg
+
+
+class TakeoverTest(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.manager = SourceManager(Mock(), {"a": PlayableResource("url")},
+                                     AsyncMock(), lambda: (self.handler, self.handler._generation))
+        async def radio(*args):
+            await asyncio.Future()
+        self.manager.radio_player = Mock(play=radio)
+        self.handler = source_command_handler(self.manager)(Mock())
+        self.handler._active = True
+        self.handler.handle_message = AsyncMock()
+        self.addAsyncCleanup(self.manager.shutdown)
+
+    async def test_fresh_play_on_current_connection(self):
+        await self.manager.select_radio("a")
+        await self.handler.dispatch_message(41, state(1))
+        await self.handler.dispatch_message(41, state(3))
+        self.assertEqual(self.manager.active, "radio")
+        await self.handler.dispatch_message(41, state(2, 0xffffffff))
+        self.assertEqual(self.manager.active, "radio")
+        msg = state(2, 123)
+        await self.handler.dispatch_message(41, msg)
+        self.assertEqual(self.manager.active, "qobuz")
+        self.assertIsNone(self.manager.radio_task)
+        self.handler.handle_message.assert_awaited_with(41, msg, self.handler._generation)
+
+    async def test_bare_play_requires_loaded_track(self):
+        await self.manager.select_radio("a")
+        self.handler.player.current_track = None
+        await self.handler.dispatch_message(41, state(2))
+        self.assertEqual(self.manager.active, "radio")
+        self.handler.player.current_track = Mock()
+        await self.handler.dispatch_message(41, state(2))
+        self.assertEqual(self.manager.active, "qobuz")
+
+    async def test_old_play_queued_before_radio_selection(self):
+        task = self.handler.dispatch_message(41, state(2, 123))
+        await self.manager.select_radio("a")
+        await task
+        self.assertEqual(self.manager.active, "radio")
+        self.handler.handle_message.assert_not_awaited()
+
+    async def test_reconnect_and_inactive_play_do_not_take_over(self):
+        await self.manager.select_radio("a")
+        self.handler.note_disconnected()
+        await self.handler.dispatch_message(41, state(2, 123))
+        self.handler._note_active(True)
+        await self.handler.dispatch_message(41, state(2, 123))
+        self.assertEqual(self.manager.active, "radio")
+        self.handler.handle_message.assert_not_awaited()
+        await self.manager.select_qobuz()
+        await self.handler.dispatch_message(41, state(2, 123))
+        self.handler.handle_message.assert_awaited_once()
+
+    async def test_pause_during_slow_radio_release(self):
+        # Simulate native ALSA/decoder cancellation waiting for a blocking read.
+        draining = asyncio.Event()
+        release = asyncio.Event()
+        entered = asyncio.Event()
+
+        async def play(*args):
+            entered.set()
+            try:
+                await asyncio.Future()
+            finally:
+                draining.set()
+                await release.wait()
+
+        self.manager.radio_player = Mock(play=play)
+        await self.manager.select_radio("a")
+        await asyncio.wait_for(entered.wait(), 1)
+        enter = self.handler.dispatch_message(41, state(2, 123))
+        await asyncio.wait_for(draining.wait(), 1)
+        pause = self.handler.dispatch_message(41, state(3))
+        release.set()
+        await asyncio.gather(enter, pause)
+        self.assertEqual(self.manager.active, "radio")
+        self.assertIsNotNone(self.manager.radio_task)
+        self.handler.handle_message.assert_awaited_once_with(41, state(3), self.handler._generation)
+
+    async def test_play_during_initial_stop_does_not_steal_radio(self):
+        stopping = asyncio.Event()
+        release = asyncio.Event()
+
+        async def stop():
+            stopping.set()
+            await release.wait()
+
+        self.manager.stop_qobuz = stop
+        choose = asyncio.create_task(self.manager.select_radio("a"))
+        await asyncio.wait_for(stopping.wait(), 1)
+        await self.handler.dispatch_message(41, state(2, 123))
+        release.set()
+        await choose
+        self.assertEqual(self.manager.active, "radio")
+        self.handler.handle_message.assert_not_awaited()
