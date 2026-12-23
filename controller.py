@@ -30,10 +30,10 @@ def clean(value):
 
 
 class Controller:
-    def __init__(self, ws, control=False):
+    def __init__(self, ws, control=False, device_uuid=None):
         self.ws = ws
         self.control = control
-        self.codec = ProtocolCodec(uuid.uuid4().bytes)
+        self.codec = ProtocolCodec(device_uuid or uuid.uuid4().bytes)
         self.session = None
         self.active = self.current = self.version = self.playing = None
         self.rows = []
@@ -162,7 +162,7 @@ class Controller:
                     if batch:
                         for msg in batch.messages:
                             await self.handle(msg)
-        print("Socket closed. Restart the probe to reconnect.")
+        print("Socket closed.")
 
     async def command(self, line, api):
         if line == "queue":
@@ -213,7 +213,7 @@ class Controller:
         print("Requested", line, "· waiting for server state")
 
 
-async def console(controller, api):
+async def read_commands(command):
     reader = asyncio.StreamReader()
     transport, _ = await asyncio.get_running_loop().connect_read_pipe(
         lambda: asyncio.StreamReaderProtocol(reader), sys.stdin)
@@ -221,10 +221,15 @@ async def console(controller, api):
         while line := await reader.readline():
             cmd = line.decode().strip().lower()
             if cmd == "quit":
-                break
-            await controller.command(cmd, api)
+                return True
+            await command(cmd)
+        return False
     finally:
         transport.close()
+
+
+async def console(controller, api):
+    return await read_commands(lambda cmd: controller.command(cmd, api))
 
 
 async def signed_in_client(creds):

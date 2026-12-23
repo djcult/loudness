@@ -1,0 +1,158 @@
+"""Integrated renderer and controller MVP (ADR-002)."""
+
+import argparse
+import asyncio
+from pathlib import Path
+import sys
+import time
+import uuid
+
+import websockets
+from qobuz_proxy.auth import QobuzAPIClient
+
+from controller import Controller, read_commands
+from qobuz import create_app, loudness_factory
+
+
+def authenticated_client(app):
+    # Read the validated identity from the pinned proxy's lifecycle.
+    # This also works when the user signs in using the web UI after startup.
+    api = app._api_client if app._auth_state["authenticated"] else None
+    return api if api and api.user_auth_token else None
+
+
+def controller_client(identity):
+    # Separate token minting state and HTTP streaming session. Reuse only
+    # credentials; never borrow the renderer's socket token or refresh state.
+    api = QobuzAPIClient(identity.app_id, identity.app_secret)
+    api.user_id = identity.user_id
+    api.user_auth_token = identity.user_auth_token
+    return api
+
+
+class ControllerService:
+    def __init__(self, app, device_uuid, retry_seconds=5, poll_seconds=1):
+        self.app = app
+        self.device_uuid = device_uuid
+        self.retry_seconds = retry_seconds
+        self.poll_seconds = poll_seconds
+        self.connection = None
+
+    async def connect(self, identity):
+        api = controller_client(identity)
+        token = await api.get_ws_token()
+        if not token:
+            raise RuntimeError("Controller token unavailable")
+        async with websockets.connect(token.endpoint, origin="https://play.qobuz.com",
+                                      subprotocols=["qws"], ping_interval=25) as ws:
+            controller = Controller(ws, control=True, device_uuid=self.device_uuid)
+            await controller.join(token.jwt, device=True)
+            receiver = asyncio.create_task(controller.receive())
+            joined = asyncio.create_task(controller.joined.wait())
+            try:
+                done, _ = await asyncio.wait((receiver, joined), timeout=15,
+                                             return_when=asyncio.FIRST_COMPLETED)
+                if receiver in done:
+                    await receiver
+                    return
+                if joined not in done:
+                    raise TimeoutError("Controller join timed out")
+                self.connection = (identity, controller, api)
+                print("Controller ready. Commands: queue, titles, refresh, play, pause, next, prev, reconnect, quit.")
+                # Qobuz may disconnect at token expiry. Reconnect before expiry
+                # with a new token and a fresh mirror (no queued commands).
+                await asyncio.wait_for(receiver, max(1, token.exp_s - time.time() - 30))
+            finally:
+                self.connection = None
+                for task in (receiver, joined):
+                    task.cancel()
+                await asyncio.gather(receiver, joined, return_exceptions=True)
+
+    async def run(self):
+        attempt = None
+        identity = None
+        retry_at = 0
+        loop = asyncio.get_running_loop()
+        try:
+            while True:
+                current = authenticated_client(self.app)
+                if current is not identity:
+                    if attempt:
+                        attempt.cancel()
+                        await asyncio.gather(attempt, return_exceptions=True)
+                    attempt = None
+                    identity = current
+                    retry_at = 0
+                if attempt and attempt.done():
+                    try:
+                        attempt.result()
+                    except Exception as exc:
+                        print(f"Controller disconnected ({type(exc).__name__}). Playback remains available.")
+                    else:
+                        print("Controller disconnected. Playback remains available.")
+                    attempt = None
+                    retry_at = loop.time() + self.retry_seconds
+                if identity and attempt is None and loop.time() >= retry_at:
+                    attempt = asyncio.create_task(self.connect(identity))
+                await asyncio.sleep(self.poll_seconds)
+        finally:
+            if attempt:
+                attempt.cancel()
+                await asyncio.gather(attempt, return_exceptions=True)
+
+    async def command(self, line):
+        if not self.connection or self.connection[0] is not authenticated_client(self.app):
+            print("Controller unavailable. Playback can still be controlled from the Qobuz app.")
+            return
+        _, controller, api = self.connection
+        try:
+            if line == "reconnect":
+                await controller.ws.close()
+                return
+            await controller.command(line, api)
+        except Exception as exc:
+            print(f"Controller command failed ({type(exc).__name__}). Try again when connected.")
+
+
+async def orchestrate(app, service, interactive=True):
+    renderer = asyncio.create_task(app.run())
+    worker = asyncio.create_task(service.run())
+    console = asyncio.create_task(read_commands(service.command)) if interactive else None
+    try:
+        if console:
+            done, _ = await asyncio.wait((renderer, console), return_when=asyncio.FIRST_COMPLETED)
+            if console in done:
+                try:
+                    if console.result():
+                        app._shutdown_event.set()
+                except Exception as exc:
+                    print(f"Console unavailable ({type(exc).__name__}). Playback remains available.")
+        await renderer
+    finally:
+        worker.cancel()
+        tasks = [worker]
+        if console:
+            console.cancel()
+            tasks.append(console)
+        await asyncio.gather(*tasks, return_exceptions=True)
+        if not renderer.done():
+            app._shutdown_event.set()
+            await renderer
+
+
+async def run(args):
+    app = create_app(args.config, args.device, args.decoder)
+    # Stable across reconnects, distinct from the configured renderer.
+    device_uuid = uuid.uuid5(uuid.UUID(app._config.speakers[0].uuid), "Loudness Controller").bytes
+    service = ControllerService(app, device_uuid)
+    print("Integrated MVP. Console transport targets the account's active Qobuz renderer.")
+    with loudness_factory(app, args.device, args.decoder):
+        await orchestrate(app, service, interactive=sys.stdin.isatty())
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, required=True)
+    parser.add_argument("--device")
+    parser.add_argument("--decoder", choices=("pyav", "flac"), default="pyav")
+    asyncio.run(run(parser.parse_args()))

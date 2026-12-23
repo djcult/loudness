@@ -1,5 +1,27 @@
 # Loudness
 
+## Integrated MVP — ADR-002
+
+Run `sh mvp.sh` in an interactive terminal. It starts the fixed-volume ALSA
+renderer and a separate Qobuz Connect controller in the same process, using
+the existing `.probe/alsa.yaml` and login. Stop any other Loudness player
+or controller first. As with `play.sh`, lower the amplifier volume before
+playing, and optionally pass an explicit `hw:` device as the first argument.
+
+Select **Loudness ALSA** in the Qobuz app. The controller appears separately
+as **Loudness Controller**; do not select it as an audio output.
+
+Type `queue`, `titles`, `refresh`, `play`, `pause`, `next` or `prev` in the
+same terminal. Transport commands target the account’s active renderer via
+Qobuz Connect. Check the selected output before sending them. The queue
+is refreshed from Qobuz on edits. `reconnect` closes only the controller
+socket; it should reconnect after about five seconds while playback continues.
+Use `quit` or Ctrl+C to stop both components. With no interactive terminal,
+the player and controller run without console commands.
+
+The existing `play.sh` and `controller.sh` remain available independently.
+See [ADR-002](docs/adr-002.md) for the decision and limitations.
+
 ## Standalone controller experiment
 
 Keep `sh play.sh` running and select **Loudness ALSA** from the Qobuz app.

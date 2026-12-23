@@ -223,7 +223,7 @@ def loudness_factory(app: QobuzProxy, device: str | None = None, decoder="pyav")
         upstream_speaker.BackendFactory = BackendFactory
 
 
-async def run(config_path: Path, device: str | None, decoder: str):
+def create_app(config_path: Path, device: str | None, decoder: str):
     if decoder == "flac" and not shutil.which("flac"):
         raise SystemExit("Install the flac command first (sudo apt install flac).")
     if device is not None and not device.startswith("hw:"):
@@ -234,6 +234,11 @@ async def run(config_path: Path, device: str | None, decoder: str):
                 device or config.speakers[0].audio_device)
     app = QobuzProxy(config)
     log.info("Decoder: %s", decoder)
+    return app
+
+
+async def run(config_path: Path, device: str | None, decoder: str):
+    app = create_app(config_path, device, decoder)
     with loudness_factory(app, device, decoder):
         await app.run()
 
