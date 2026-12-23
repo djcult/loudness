@@ -233,7 +233,10 @@ flag to restore the known-working mode.
 
 A further [standalone shared-device identity experiment](docs/experiments.md#shared-renderer-identity-experiment)
 tests whether the service permits separate renderer and controller connections
-to register the same device UUID. It is not part of the integrated MVP.
+to register the same device UUID. A follow-up [single-WebSocket dual-role
+experiment](docs/experiments.md#single-websocket-dual-role-experiment) tests
+both combined initial join and controller join after renderer activation.
+Neither is part of the integrated MVP.
 
 ### Configuration
 
@@ -405,7 +408,7 @@ To compare the reference FLAC decoder, use `LOUDNESS_DECODER=flac sh play.sh`.
 ## Validation and known limitations
 
 Run `uv run python -m unittest -v`. As of the current DSP MVP, the suite
-has 60 tests covering the upstream handoff, controller protocol, reconnect,
+has 63 tests covering the upstream handoff, controller protocol, reconnect,
 queue updates, source takeover, radio codecs, decoder/ALSA sample integrity,
 seeking, gapless joins, fixed volume and DSP responses and bypass. Tests
 use simulated servers and a private virtual ALSA file output; no Qobuz account

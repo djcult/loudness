@@ -78,6 +78,46 @@ controller simultaneously. The separate-UUID default is unchanged. This
 experiment is wire-tested only; a successful join alone does not prove
 dual-role support or correct registration lifecycle.
 
+## Single-WebSocket dual-role experiment
+
+The two-socket shared-identity experiment could join and see the queue, but
+phone transport stopped working on the renderer. Test both roles on one
+connection instead. Stop the integrated MVP and other renderer/controller
+instances first. Run one of:
+
+```sh
+sh play.sh --quiet-qobuz --dual-role batch
+sh play.sh --quiet-qobuz --dual-role after
+```
+
+- `batch`: append the controller join to the initial upstream renderer join
+  batch. Use the exact same advertised device info.
+- `after`: wait until the renderer receives activation, then send the same
+  controller join on its existing socket.
+
+Both modes preserve upstream authentication, subscription, codec message
+sequence, send lock, and receive/renderer dispatch. No second WebSocket,
+controller token, or account subscription is opened. The controller join
+omits the explicit session UUID (as in the working two-socket shared-ID join);
+the renderer already subscribed to its session channel. Controller session
+confirmation must match the renderer session UUID. Upstream queue handlers
+continue to receive their normal messages; the separate mirror observes
+controller responses.
+
+Select the configured renderer in the app and try playback, pause, resume,
+next and previous in the app. In the console type `state` to inspect
+join status, renderer activation and inbound message-type counts, then
+`queue` and `titles`. Check whether the app lists only one device, whether the
+audio continues and whether the queue reflects phone edits. Type `quit`
+to stop both roles together. Re-run the other mode for comparison.
+
+If the read-only test is stable, repeat with `--dual-role-control` to enable
+local transport requests. The experiment is not in the integrated MVP.
+A rejected controller join does not disable upstream renderer dispatch,
+but the service may still disconnect or change renderer ownership. Stop
+and restart normal playback if this happens. These tests validate wire
+construction and local demultiplexing, not Qobuz's live support for dual roles.
+
 ## Silent probe
 
 This silent probe tests whether an independent application can receive a resolved
