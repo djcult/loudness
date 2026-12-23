@@ -56,7 +56,8 @@ class IntegratedTest(unittest.IsolatedAsyncioTestCase):
                 pass
 
         app = SimpleNamespace(_auth_state={"authenticated": False}, _api_client=None)
-        service = ControllerService(app, bytes(range(16)), retry_seconds=.02, poll_seconds=.005)
+        service = ControllerService(app, bytes(range(16)), retry_seconds=.02, poll_seconds=.005,
+                                    device_name="Office Controller")
         async with websockets.serve(server, "127.0.0.1", 0) as listener:
             endpoint = f"ws://127.0.0.1:{listener.sockets[0].getsockname()[1]}"
 
@@ -73,6 +74,8 @@ class IntegratedTest(unittest.IsolatedAsyncioTestCase):
                     await until(lambda: service.connection and service.connection[1].current == 22)
                     first = service.connection[1]
                     self.assertEqual(first.codec.device_uuid, bytes(range(16)))
+                    first_join = codec.decode_qconnect_batch(codec.decode_frame(requests[2]).payload).messages[0]
+                    self.assertEqual(first_join.ctrlSrvrJoinSession.deviceInfo.friendlyName, "Office Controller")
                     await service.command("next")
                     await until(lambda: any(
                         f[0] == 6 and codec.decode_qconnect_batch(codec.decode_frame(f).payload)

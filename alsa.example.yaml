@@ -1,7 +1,7 @@
 server:
   http_port: 18689
 speakers:
-  - name: Loudness ALSA
+  - name: LOUDNESS
     device_type: streamer
     backend: local
     audio_device: "hw:Interface,0"

@@ -10,7 +10,7 @@ import uuid
 import websockets
 from qobuz_proxy.auth import QobuzAPIClient
 
-from controller import Controller, read_commands
+from controller import Controller, DEFAULT_CONTROLLER_NAME, load_controller_name, read_commands
 from qobuz import QobuzSource, create_app, loudness_factory
 from audio.pcm import AlsaPcm
 from audio.dsp import DspOutput, load_dsp
@@ -49,9 +49,10 @@ def active_renderer_uuid(app):
 
 
 class ControllerService:
-    def __init__(self, app, device_uuid, retry_seconds=5, poll_seconds=1, hidden=False, minimal_device=False):
+    def __init__(self, app, device_uuid, retry_seconds=5, poll_seconds=1, hidden=False, minimal_device=False, device_name=DEFAULT_CONTROLLER_NAME):
         self.app = app
         self.device_uuid = device_uuid
+        self.device_name = device_name
         self.retry_seconds = retry_seconds
         self.poll_seconds = poll_seconds
         self.connection = None
@@ -70,7 +71,7 @@ class ControllerService:
             raise RuntimeError("Controller token unavailable")
         async with websockets.connect(token.endpoint, origin="https://play.qobuz.com",
                                       subprotocols=["qws"], ping_interval=25) as ws:
-            controller = Controller(ws, control=True, device_uuid=self.device_uuid)
+            controller = Controller(ws, control=True, device_uuid=self.device_uuid, device_name=self.device_name)
             await controller.join(token.jwt, device=not self.hidden, session_uuid=session_uuid,
                                   minimal_device=self.minimal_device)
             receiver = asyncio.create_task(controller.receive())
@@ -125,7 +126,7 @@ class ControllerService:
                     session_uuid = current_session
                     retry_at = 0
                     if self.hidden and identity and session_uuid is None:
-                        print("Hidden controller waiting. Select Loudness ALSA in the Qobuz app.")
+                        print("Hidden controller waiting. Select the configured Loudness renderer in the Qobuz app.")
                 if attempt and attempt.done():
                     try:
                         attempt.result()
@@ -170,7 +171,7 @@ class ControllerService:
         print("Controller session UUID:", "available" if controller_uuid and len(controller_uuid) == 16
               else "unavailable")
         if renderer_uuid is None or not controller_uuid or len(controller_uuid) != 16:
-            print("Session comparison: unavailable — select Loudness ALSA and wait for controller join.")
+            print("Session comparison: unavailable — select the configured Loudness renderer and wait for controller join.")
         else:
             print("Session comparison:", "MATCH" if renderer_uuid == controller_uuid else "DIFFERENT")
 
@@ -236,10 +237,11 @@ async def orchestrate(app, service, interactive=True, sources=None, player=None)
 
 async def run(args):
     app = create_app(args.config, args.device, args.decoder, args.quiet_qobuz)
-    # Stable across reconnects, distinct from the configured renderer.
+    # Stable across reconnects and display-name changes, distinct from renderer.
     device_uuid = uuid.uuid5(uuid.UUID(app._config.speakers[0].uuid), "Loudness Controller").bytes
     service = ControllerService(app, device_uuid, hidden=args.hidden_controller,
-                                minimal_device=args.minimal_controller)
+                                minimal_device=args.minimal_controller,
+                                device_name=load_controller_name(args.controller_config))
     async def stop_qobuz():
         for speaker in list(app._speakers):
             player = speaker._player
@@ -282,6 +284,7 @@ if __name__ == "__main__":
     parser.add_argument("--device")
     parser.add_argument("--radio", type=Path, default=Path("radio.example.yaml"))
     parser.add_argument("--dsp", type=Path, default=Path("dsp.example.yaml"))
+    parser.add_argument("--controller-config", type=Path, default=Path("controller.example.yaml"))
     parser.add_argument("--decoder", choices=("pyav", "flac"), default="pyav")
     parser.add_argument("--quiet-qobuz", action="store_true", help="Hide qobuz-proxy debug and info logs")
     controller_mode = parser.add_mutually_exclusive_group()

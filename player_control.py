@@ -41,7 +41,7 @@ class QobuzMediaSource:
             if not self.manager.qobuz_allowed():
                 return CommandResult(False, "Qobuz is not selected")
             if self.manager.renderer_session() is None:
-                return CommandResult(False, "Select Loudness ALSA in the Qobuz app first.")
+                return CommandResult(False, "Select the configured Loudness renderer in the Qobuz app first.")
             return await self.service.transport(action, position_ms)
 
     async def diagnostic(self, command):

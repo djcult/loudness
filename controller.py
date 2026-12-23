@@ -7,11 +7,15 @@ import logging
 import re
 import sys
 import uuid
+from pathlib import Path
+
+import yaml
 
 import websockets
 from qobuz_proxy.auth import QobuzAPIClient, load_user_token
 from qobuz_proxy.auth.oauth import OAUTH_APP_ID, OAUTH_APP_SECRET
-from qobuz_proxy.connect.protocol import MessageType, ProtocolCodec
+from qobuz_proxy.connect.protocol import MessageType, ProtocolCodec, QUALITY_TO_PROTOCOL
+from qobuz_proxy.config import DEVICE_TYPES, load_config
 from qobuz_proxy.proto import common, envelope, payload
 from control_model import Action, CommandResult, Track
 
@@ -32,6 +36,40 @@ def clean(value):
     return "".join(c for c in value if c.isprintable())[:120]
 
 
+DEFAULT_CONTROLLER_NAME = "Loudness Controller"
+
+
+def load_controller_name(path: Path):
+    if not path.exists():
+        return DEFAULT_CONTROLLER_NAME
+    config = yaml.safe_load(path.read_text()) or {}
+    name = config.get("name", DEFAULT_CONTROLLER_NAME) if isinstance(config, dict) else None
+    if not isinstance(name, str) or not name.strip() or not name.isprintable():
+        raise ValueError("Controller name must be a nonempty printable string")
+    return name.strip()
+
+
+def renderer_device_info(path: Path):
+    """Build the renderer's advertised device information for the isolated toy test."""
+    if not path.is_file():
+        raise SystemExit("Start sh play.sh before attempting the shared-identity experiment.")
+    config = load_config(path)
+    if len(config.speakers) != 1:
+        raise SystemExit("The shared-identity experiment requires exactly one configured renderer.")
+    speaker = config.speakers[0]
+    info = common.DeviceInfo()
+    info.deviceUuid = uuid.UUID(speaker.uuid).bytes
+    info.friendlyName = speaker.name
+    info.brand = "QobuzProxy"
+    info.model = "Python"
+    info.softwareVersion = "py-1.0.0"
+    info.type = DEVICE_TYPES[speaker.device_type]
+    info.capabilities.minAudioQuality = 1
+    info.capabilities.maxAudioQuality = QUALITY_TO_PROTOCOL.get(speaker.max_quality, 4)
+    info.capabilities.volumeRemoteControl = 1  # Fixed-volume Loudness renderer.
+    return info
+
+
 class ControllerJoinRejected(RuntimeError):
     """The Qobuz server returned a protocol error before the join completed."""
 
@@ -41,9 +79,10 @@ class ControllerSessionMismatch(RuntimeError):
 
 
 class Controller:
-    def __init__(self, ws, control=False, device_uuid=None):
+    def __init__(self, ws, control=False, device_uuid=None, device_name=DEFAULT_CONTROLLER_NAME):
         self.ws = ws
         self.control = control
+        self.device_name = device_name
         self.codec = ProtocolCodec(device_uuid or uuid.uuid4().bytes)
         self.session = None
         self.expected_session_uuid = None
@@ -64,7 +103,10 @@ class Controller:
             batch.messages.append(message)
             await self.ws.send(self.codec.encode_payload(batch.SerializeToString()))
 
-    async def join(self, jwt, device=False, session_uuid=None, minimal_device=False):
+    async def join(self, jwt, device=False, session_uuid=None, minimal_device=False, shared_info=None):
+        if shared_info is not None and (not device or minimal_device or session_uuid is not None
+                                       or shared_info.deviceUuid != self.codec.device_uuid):
+            raise ValueError("Shared device info must match the controller framing UUID")
         if minimal_device and (not device or session_uuid is not None):
             raise ValueError("Minimal device join requires device info and account subscription")
         if session_uuid is not None:
@@ -73,7 +115,7 @@ class Controller:
             if device:
                 raise ValueError("Explicit hidden join must omit device information")
         self.expected_session_uuid = session_uuid
-        self.experimental_join = session_uuid is not None or minimal_device
+        self.experimental_join = session_uuid is not None or minimal_device or shared_info is not None
         await self.ws.send(self.codec.encode_authenticate(jwt))
         if session_uuid is not None:
             # Explicit session join: listen on the same session channel as
@@ -88,10 +130,12 @@ class Controller:
         msg.ctrlSrvrJoinSession.SetInParent()
         if session_uuid is not None:
             msg.ctrlSrvrJoinSession.sessionUuid = session_uuid
-        if device:
+        if shared_info is not None:
+            msg.ctrlSrvrJoinSession.deviceInfo.CopyFrom(shared_info)
+        elif device:
             info = msg.ctrlSrvrJoinSession.deviceInfo
             info.deviceUuid = self.codec.device_uuid
-            info.friendlyName = "Loudness Controller"
+            info.friendlyName = self.device_name
             if not minimal_device:
                 info.type = common.DEVICE_TYPE_LAPTOP
                 info.brand = "Loudness"
@@ -101,6 +145,8 @@ class Controller:
         await self.send(msg)
         if session_uuid is not None:
             print("Hidden controller: subscribed to renderer session channel; explicit join sent.")
+        if shared_info is not None:
+            print("Shared identity experiment: controller join sent using renderer device information.")
         if minimal_device:
             print("Minimal controller: UUID and name only; no device type or audio capabilities sent.")
         print("Controller join sent. Waiting for Qobuz session state…")
@@ -333,6 +379,11 @@ async def signed_in_client(creds):
 
 
 async def run(args):
+    info = renderer_device_info(args.renderer_config) if args.renderer_identity else None
+    name = load_controller_name(args.controller_config)
+    if info is not None:
+        print("EXPERIMENT: using the renderer UUID on a separate controller connection. "
+              "Stop if renderer playback or selection changes.")
     creds = load_user_token()
     if not creds:
         raise SystemExit("No cached login. Sign into Loudness with sh play.sh first.")
@@ -342,8 +393,9 @@ async def run(args):
         raise SystemExit("Could not mint a controller WebSocket token.")
     async with websockets.connect(token.endpoint, origin="https://play.qobuz.com",
                                   subprotocols=["qws"], ping_interval=25) as ws:
-        controller = Controller(ws, args.control)
-        await controller.join(token.jwt, args.device_info)
+        controller = Controller(ws, args.control, device_uuid=info.deviceUuid if info else None,
+                                device_name=name)
+        await controller.join(token.jwt, args.device_info or info is not None, shared_info=info)
         tasks = [asyncio.create_task(controller.receive()),
                  asyncio.create_task(controller.joined.wait())]
         try:
@@ -368,6 +420,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--control", action="store_true", help="Enable explicit transport commands")
     parser.add_argument("--device-info", action="store_true", help="Advertise a separate device on join")
+    parser.add_argument("--controller-config", type=Path, default=Path(".probe/controller.yaml"))
+    parser.add_argument("--renderer-config", type=Path, default=Path(".probe/alsa.yaml"))
+    parser.add_argument("--renderer-identity", action="store_true",
+                        help="Experimental: use the standalone renderer UUID and device information")
     # Upstream errors may contain response bodies. Only print safe diagnostics.
     logging.disable(logging.CRITICAL)
     try:

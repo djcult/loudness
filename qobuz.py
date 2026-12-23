@@ -281,7 +281,7 @@ def loudness_factory(app: QobuzProxy, device: str | None = None, decoder="pyav",
                 raise RuntimeError("Loudness requires fixed volume")
             output = sources.pcm if sources else AlsaPcm(device or backend.local.device)
             allowed = sources.qobuz_allowed if sources else lambda: True
-            return QobuzSource("Loudness ALSA", AudioPlayer(output, decoder), refresh, allowed)
+            return QobuzSource(config.device.name, AudioPlayer(output, decoder), refresh, allowed)
 
     # Speaker imports its own reference. Leave the global backend registry alone.
     upstream_speaker.BackendFactory = LoudnessBackendFactory

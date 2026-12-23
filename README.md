@@ -183,7 +183,7 @@ amplifier even if the Qobuz app shows a slider.
 
 On the first run, sign in via the local web UI (default
 [http://streamer.local:18689/](http://streamer.local:18689/), substitute the Pi's
-address as needed). Select **Loudness ALSA** in the Qobuz app.
+address as needed). Select **LOUDNESS** in the Qobuz app.
 In the default mode, the separate **Loudness Controller** may also appear in the device picker;
 leave the audio renderer selected.
 
@@ -200,7 +200,7 @@ appear in the app's device picker. Try the session-scoped alternative with:
 sh mvp.sh --quiet-qobuz --hidden-controller
 ```
 
-Select **Loudness ALSA** in the Qobuz app and start a track. The experimental
+Select **LOUDNESS** in the Qobuz app and start a track. The experimental
 controller waits for the local renderer to become active, then uses its own
 token and socket to subscribe to the renderer session channel and request the
 same UUID in the controller join, omitting device information. The first
@@ -231,6 +231,10 @@ whether the extra device remains in the picker. This variant is wire-tested
 only. The experiment flags are mutually exclusive. Restart without either
 flag to restore the known-working mode.
 
+A further [standalone shared-device identity experiment](docs/experiments.md#shared-renderer-identity-experiment)
+tests whether the service permits separate renderer and controller connections
+to register the same device UUID. It is not part of the integrated MVP.
+
 ### Configuration
 
 The launcher creates the writable files below from examples only when missing.
@@ -242,7 +246,17 @@ Restart the MVP to reload edited YAML.
 | `.probe/alsa.yaml` ([example](alsa.example.yaml)) | Single Qobuz speaker, name, UUID, quality, ports and hardware output |
 | `.probe/radio.yaml` ([example](radio.example.yaml)) | Radio station IDs, names, URLs and order |
 | `.probe/dsp.yaml` ([example](dsp.example.yaml)) | DSP profiles, selected profile and enabled-by-default flag |
+| `.probe/controller.yaml` ([example](controller.example.yaml)) | Advertised controller name |
 | `.probe/credentials.json` | Cached sign-in managed by qobuz-proxy |
+
+New installations default the renderer name to `LOUDNESS` and the controller
+name to `Loudness Controller`. Edit the existing speaker's `name` in
+`.probe/alsa.yaml` and `name` in `.probe/controller.yaml` to customise either.
+Existing files are not overwritten: to adopt the new renderer default on
+an existing installation, edit its name to `LOUDNESS` while retaining the
+speaker's persisted `uuid`. The controller UUID continues to be derived using
+the original fixed namespace label, independently of its display name.
+Restart after changing either name. The app may temporarily cache old names.
 
 Use `aplay -l` to identify the USB DAC. Set the following fields on the
 configured speaker while preserving its identity and ports.
@@ -286,7 +300,7 @@ without unrelated production Qobuz configuration overrides.
 
 Qobuz transport commands target the account's active renderer. The integrated
 facade requires a locally active Loudness renderer before sending them.
-Confirm Loudness ALSA is selected in the Qobuz app; selection changes are
+Confirm the configured renderer (default LOUDNESS) is selected in the Qobuz app; selection changes are
 asynchronous.
 
 ### Radio and source switching
@@ -391,7 +405,7 @@ To compare the reference FLAC decoder, use `LOUDNESS_DECODER=flac sh play.sh`.
 ## Validation and known limitations
 
 Run `uv run python -m unittest -v`. As of the current DSP MVP, the suite
-has 58 tests covering the upstream handoff, controller protocol, reconnect,
+has 60 tests covering the upstream handoff, controller protocol, reconnect,
 queue updates, source takeover, radio codecs, decoder/ALSA sample integrity,
 seeking, gapless joins, fixed volume and DSP responses and bypass. Tests
 use simulated servers and a private virtual ALSA file output; no Qobuz account

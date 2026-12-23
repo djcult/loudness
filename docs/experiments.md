@@ -6,7 +6,7 @@ player. Stop any competing player or controller before running an experiment.
 
 ## Standalone controller experiment
 
-Keep `sh play.sh` running and select **Loudness ALSA** from the Qobuz app.
+Keep `sh play.sh` running and select **LOUDNESS** from the Qobuz app.
 In a second terminal in this checkout, run `sh controller.sh --device-info`. This reads
 the existing sign-in from `.probe/credentials.json` and requests a fresh
 WebSocket token. It starts no speaker, audio backend or HTTP service.
@@ -41,6 +41,42 @@ mode. Skips require a matching item and versioned snapshot, stop at the
 queue boundary and do not implement repeat or autoplay. The live handshake, queue and transport were tested on the Pi with
 `--device-info`. The protocol is still undocumented, and changes need
 retesting against the account.
+
+## Shared renderer identity experiment
+
+Stop the integrated MVP and any production player/controller first. Run the
+isolated renderer in one terminal:
+
+```sh
+sh play.sh --quiet-qobuz
+```
+
+Select the configured renderer (default `LOUDNESS`) and start music. Keep it
+playing, then in a second terminal run:
+
+```sh
+sh controller.sh --renderer-identity
+```
+
+The controller uses the local `.probe/alsa.yaml` renderer identity (including
+UUID, name, type and static audio capabilities). It requests its own token
+and opens its own independent socket, but submits the same device UUID in
+both framing and controller device info. Its quality capabilities are based
+on the configured ceiling, which may differ from a dynamically negotiated
+renderer value. The experiment does not change the renderer configuration,
+use its token, or send renderer commands, and is read-only by default.
+
+Check that the controller joins, `queue` and `titles` work, app reorders
+propagate, the original renderer still plays and remains selected, and no
+second entry appears. If playback stops, the renderer disconnects or the
+selection changes, quit the experiment and reselect the renderer. A server
+may treat identical device IDs as conflicting connections.
+
+Only if read-only operation is stable, restart the experimental controller
+with `--control` added and try pause/play/next/prev. Do not run the normal
+controller simultaneously. The separate-UUID default is unchanged. This
+experiment is wire-tested only; a successful join alone does not prove
+dual-role support or correct registration lifecycle.
 
 ## Silent probe
 

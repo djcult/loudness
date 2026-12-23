@@ -1,5 +1,8 @@
 import asyncio
 import io
+from pathlib import Path
+import tempfile
+import uuid
 import unittest
 from contextlib import redirect_stdout
 from unittest.mock import AsyncMock, patch
@@ -10,7 +13,7 @@ from aiohttp.test_utils import TestServer
 from qobuz_proxy.connect.protocol import ProtocolCodec
 from qobuz_proxy.proto import common, envelope, payload
 
-from controller import Controller, ControllerJoinRejected, ControllerSessionMismatch, QobuzAPIClient, frames, signed_in_client
+from controller import Controller, ControllerJoinRejected, ControllerSessionMismatch, QobuzAPIClient, frames, signed_in_client, load_controller_name, renderer_device_info
 from control_model import Action
 
 
@@ -146,6 +149,46 @@ class ControllerTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("missing/required", self.output.getvalue())
         self.assertNotIn("TEST-SECRET", self.output.getvalue())
         self.assertFalse(self.c.joined.is_set())
+
+    async def test_configured_controller_name_changes_no_uuid(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "controller.yaml"
+            self.assertEqual(load_controller_name(path), "Loudness Controller")
+            path.write_text("name: Office Control\n")
+            name = load_controller_name(path)
+            device_id = self.c.codec.device_uuid
+            self.c.device_name = name
+            await self.c.join("fake", device=True)
+            info = self.sent()[0].ctrlSrvrJoinSession.deviceInfo
+            self.assertEqual(info.friendlyName, "Office Control")
+            self.assertEqual(info.deviceUuid, device_id)
+            path.write_text("name: ''")
+            with self.assertRaises(ValueError):
+                load_controller_name(path)
+
+    async def test_shared_renderer_identity_join_uses_matching_info_and_src(self):
+        uid = "00000000-0000-4000-8000-000000000003"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "alsa.yaml"
+            path.write_text(f"speakers:\n  - name: LOUDNESS\n    uuid: {uid}\n"
+                            "    backend: local\n    device_type: streamer\n    max_quality: 27\n")
+            info = renderer_device_info(path)
+            self.assertEqual(info.friendlyName, "LOUDNESS")
+            self.assertEqual(info.deviceUuid, uuid.UUID(uid).bytes)
+            self.assertEqual(info.type, common.DEVICE_TYPE_SPEAKERBOX)
+            self.assertEqual(info.capabilities.volumeRemoteControl, 1)
+            shared = Controller(AsyncMock(), device_uuid=info.deviceUuid)
+            await shared.join("fake", device=True, shared_info=info)
+            frame = shared.ws.send.call_args.args[0]
+            size, offset = shared.codec._decode_varint(frame, 1)
+            outer = envelope.Payload.FromString(frame[offset:offset+size])
+            self.assertEqual(outer.src, info.deviceUuid)
+            join = payload.QConnectBatch.FromString(outer.payload).messages[0].ctrlSrvrJoinSession
+            self.assertEqual(join.deviceInfo, info)
+            self.assertFalse(join.HasField("sessionUuid"))
+            self.assertFalse(shared.control)
+            with self.assertRaises(ValueError):
+                await self.c.join("fake", device=True, shared_info=info)
 
     async def test_transport_and_queue_invalidation(self):
         await self.c.join("fake", device=True)

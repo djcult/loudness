@@ -31,7 +31,7 @@ for name in ('qobuz_proxy', 'qobuz_proxy.playback.player', 'loudness', 'audio.pl
         root = Path(__file__).parent
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)
-            for name in ("mvp.sh", "play.sh", "alsa.example.yaml", "radio.example.yaml", "dsp.example.yaml"):
+            for name in ("mvp.sh", "play.sh", "alsa.example.yaml", "radio.example.yaml", "dsp.example.yaml", "controller.example.yaml"):
                 shutil.copy(root / name, path / name)
             fake_uv = path / "uv"
             fake_uv.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
