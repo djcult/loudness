@@ -1,6 +1,7 @@
 .venv/
 __pycache__/
 .probe/
+/config/
 config.yaml
 .env
 uv.lock

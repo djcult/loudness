@@ -9,7 +9,7 @@ from qobuz_proxy.backends import BackendTrackMetadata, BufferStatus, PlaybackSta
 from qobuz_proxy.playback.player import QobuzPlayer
 from qobuz_proxy.playback.queue import QobuzQueue
 
-from test_support_probe import ProbeAdapter, UrlProbe
+from tests.test_support_probe import ProbeAdapter, UrlProbe
 
 URL = "https://example.invalid/private/track?signature=secret"
 

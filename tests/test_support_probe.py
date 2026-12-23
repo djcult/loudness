@@ -6,7 +6,7 @@ import sys
 from qobuz_proxy import QobuzProxy
 from qobuz_proxy.backends import BackendRegistry, PlaybackState
 
-from test_support_transport import Item, SilentTransport, url_info
+from tests.test_support_transport import Item, SilentTransport, url_info
 
 COMMANDS = "status refresh release next nearend end buffer error".split()
 HELP = "Commands: " + ", ".join(COMMANDS) + ". Ctrl+C exits."

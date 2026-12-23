@@ -92,7 +92,7 @@ class SourcesTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(manager.qobuz_allowed())
 
     def test_presets(self):
-        stations = load_stations(Path(__file__).with_name("radio.example.yaml"))
+        stations = load_stations(Path(__file__).resolve().parents[1] / "config.example/radio.yaml")
         self.assertEqual(list(stations), ["lounge", "salad", "radiotrance", "lapfox", "bfm", "isekoi"])
         self.assertTrue(all(s.is_live and not s.seekable for s in stations.values()))
 

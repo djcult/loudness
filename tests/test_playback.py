@@ -125,7 +125,10 @@ pcm.hw {
 }
 """)
             subprocess.run([sys.executable, str(Path(__file__).resolve()), "--capture"],
-                           env=dict(os.environ, ALSA_CONFIG_PATH=str(config)),
+                           env=dict(os.environ, ALSA_CONFIG_PATH=str(config),
+                                    PYTHONPATH=os.pathsep.join(filter(None, (
+                                        str(Path(__file__).resolve().parents[1]),
+                                        os.environ.get("PYTHONPATH"))))),
                            cwd=tmp, check=True, timeout=40)
 
 
@@ -146,7 +149,7 @@ async def capture():
     http = web.Application()
     http.router.add_get("/{path}", serve)
     async with TestServer(http) as server:
-        config = load_config(Path(__file__).with_name("alsa.example.yaml"))
+        config = load_config(Path(__file__).resolve().parents[1] / "config.example/alsa.yaml")
         app = QobuzProxy(config)
         speaker = Speaker(config.speakers[0], Mock(), "test")
         app._speakers.append(speaker)
@@ -154,7 +157,7 @@ async def capture():
             speaker._backend = backend = await factory.create_from_config(
                 speaker._build_component_config()
             )
-        settings = load_dsp(Path(__file__).with_name("dsp.example.yaml"))
+        settings = load_dsp(Path(__file__).resolve().parents[1] / "config.example/dsp.yaml")
         backend.player.pcm = DspOutput(backend.player.pcm, settings)
         fresh = str(server.make_url("/track"))
         refresh = AsyncMock(return_value=fresh)

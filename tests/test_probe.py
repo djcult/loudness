@@ -10,7 +10,7 @@ from qobuz_proxy.playback.player import QobuzPlayer
 from qobuz_proxy.playback.queue import QobuzQueue
 from qobuz_proxy.speaker import Speaker
 
-from test_support_probe import ProbeAdapter, UrlProbe, register
+from tests.test_support_probe import ProbeAdapter, UrlProbe, register
 
 
 class ProbeTest(unittest.IsolatedAsyncioTestCase):
@@ -77,7 +77,7 @@ class ProbeTest(unittest.IsolatedAsyncioTestCase):
                 note_playing=AsyncMock(), note_stopped=AsyncMock()
             )),
             redirect_stdout(io.StringIO()) as output,
-            patch("test_support_probe.display_url") as show,
+            patch("tests.test_support_probe.display_url") as show,
         ):
             register()
             await adapter.command("status")

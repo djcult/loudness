@@ -15,7 +15,7 @@ from player_control import PlayerController, QobuzMediaSource
 
 class DspTest(unittest.TestCase):
     def setUp(self):
-        self.settings = load_dsp(Path(__file__).with_name("dsp.example.yaml"))
+        self.settings = load_dsp(Path(__file__).resolve().parents[1] / "config.example/dsp.yaml")
         self.fmt = PcmFormat(48000, 2, 32)
 
     def test_bypass_does_not_load_eq_or_copy_bytes(self):
@@ -189,7 +189,7 @@ class DspTest(unittest.TestCase):
 
 class DspRoutingTest(unittest.IsolatedAsyncioTestCase):
     async def test_command_works_for_both_sources(self):
-        settings = load_dsp(Path(__file__).with_name("dsp.example.yaml"))
+        settings = load_dsp(Path(__file__).resolve().parents[1] / "config.example/dsp.yaml")
         manager = SourceManager(Mock(), {}, AsyncMock(), dsp=settings)
         command = AsyncMock()
         service = Mock(get_controller=Mock(return_value=None), transport=command)
@@ -203,7 +203,7 @@ class DspRoutingTest(unittest.IsolatedAsyncioTestCase):
 
 
     async def test_console_requires_named_profile_or_off(self):
-        settings = load_dsp(Path(__file__).with_name("dsp.example.yaml"))
+        settings = load_dsp(Path(__file__).resolve().parents[1] / "config.example/dsp.yaml")
         settings.profiles["other"] = Profile(-3, ())
         manager = SourceManager(Mock(), {}, AsyncMock(), dsp=settings)
         service = Mock(get_controller=Mock(return_value=None), transport=AsyncMock())

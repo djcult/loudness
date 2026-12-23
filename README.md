@@ -216,7 +216,7 @@ Image download/decode and HID rendering are independent of PCM playback.
 A failed or absent device leaves playback running; restart to retry.
 Use the existing udev permissions for the Stream Deck.
 The brightness is 50%; the default animation target is 24 FPS. The launcher creates
-`.probe/streamdeck.yaml` if missing; change the pauses, target frame rate, speed or title colour and restart:
+`config/streamdeck.yaml` if missing; change the pauses, target frame rate, speed or title colour and restart:
 
 ```yaml
 scroll_start_hold_seconds: 2.5
@@ -236,24 +236,52 @@ Automated tests use Pillow and a simulated device; run
 
 ### Configuration
 
-The launcher creates the writable files below from examples only when missing.
+The launcher creates the writable files below from `config.example/` only when missing.
 Changes to example files do not overwrite the existing user configuration.
 Restart the MVP to reload edited YAML.
 
 | File | Description |
 | --- | --- |
-| `.probe/alsa.yaml` ([example](alsa.example.yaml)) | Single Qobuz speaker, name, UUID, quality, ports and hardware output |
-| `.probe/radio.yaml` ([example](radio.example.yaml)) | Radio station IDs, names, URLs and order |
-| `.probe/streamdeck.yaml` ([example](streamdeck.example.yaml)) | Optional display marquee pause settings |
-| `.probe/dsp.yaml` ([example](dsp.example.yaml)) | DSP profiles, selected profile and enabled-by-default flag |
-| `.probe/credentials.json` | Cached sign-in managed by qobuz-proxy |
+| `config/alsa.yaml` ([example](config.example/alsa.yaml)) | Single Qobuz speaker, name, UUID, quality, ports and hardware output |
+| `config/radio.yaml` ([example](config.example/radio.yaml)) | Radio station IDs, names, URLs and order |
+| `config/streamdeck.yaml` ([example](config.example/streamdeck.yaml)) | Optional display marquee pause settings |
+| `config/dsp.yaml` ([example](config.example/dsp.yaml)) | DSP profiles, selected profile and enabled-by-default flag |
+| `~/.local/state/loudness/credentials.json` | Cached sign-in managed by qobuz-proxy (uses `$XDG_STATE_HOME/loudness` if set) |
 
 New installations default the shared device name to `LOUDNESS`. Edit the
-speaker's `name` in `.probe/alsa.yaml` to customise it. Existing files are not
+speaker's `name` in `config/alsa.yaml` to customise it. Existing files are not
 overwritten; retain the speaker's persisted UUID and restart. The app may
 temporarily cache old names. The former controller configuration is no longer
 read and can be left in place or deleted.
 
+
+#### One-time move from the old .probe layout
+
+Stop Loudness first. Before starting the updated launcher, run this from
+the repository root. It copies only missing user settings, preserves the UUID
+and moves existing credentials only if the destination does not already exist.
+There is no automatic legacy migration in the launcher.
+
+```sh
+umask 077
+state="${XDG_STATE_HOME:-$HOME/.local/state}/loudness"
+mkdir -p config "$state"
+chmod 700 "$state"
+for f in alsa.yaml radio.yaml dsp.yaml streamdeck.yaml; do
+    if [ -f ".probe/$f" ] && [ ! -e "config/$f" ]; then
+        cp ".probe/$f" "config/$f"
+    fi
+done
+if [ -f .probe/credentials.json ] && [ ! -e "$state/credentials.json" ]; then
+    chmod 600 .probe/credentials.json
+    mv .probe/credentials.json "$state/credentials.json"
+fi
+```
+
+Start the new launcher and confirm playback and DSP/display settings. The
+obsolete `.probe/config.yaml` and `.probe/controller.yaml` are not required.
+Keep remaining legacy files until you decide to delete them. Running an
+older release with the old launcher may require signing in again.
 
 Use `aplay -l` to identify the USB DAC. Set the following fields on the
 configured speaker while preserving its identity and ports.
@@ -269,8 +297,11 @@ one run, use `sh mvp.sh hw:USB,0`. Older stub-probe configurations are translate
 in memory to preserve the existing speaker identity.
 
 Keep the credential cache, signed URLs and web/discovery ports private on a
-trusted LAN. The `.probe/` directory is ignored by Git. Use a clean shell
-without unrelated production Qobuz configuration overrides.
+trusted LAN. The local `config/` and legacy `.probe/` directories are ignored by
+Git; only `config.example/` is tracked. The credential directory is private,
+outside the checkout, with permissions 0700 (credential file 0600). The
+launcher sets `QOBUZPROXY_DATA_DIR` to this state directory before importing
+qobuz-proxy. Use a clean shell without unrelated production overrides.
 
 ### Console commands
 
@@ -301,7 +332,7 @@ asynchronous.
 
 ### Radio and source switching
 
-The following presets are preconfigured and editable in `.probe/radio.yaml`.
+The following presets are preconfigured and editable in `config/radio.yaml`.
 
 | ID | Station |
 | --- | --- |
@@ -394,6 +425,9 @@ request one fresh signed URL.
 | [`audio/pcm.py`](audio/pcm.py) | Native ALSA output and format handling |
 | [`audio/dsp.py`](audio/dsp.py), [`audio/eq.py`](audio/eq.py) | Configurable DSP output stage and biquads |
 | [`docs/`](docs/) | Architectural decisions and individual experiments |
+| [`config.example/`](config.example/) | Version-controlled settings templates |
+| `config/` | Local settings (ignored by Git) |
+| [`tests/`](tests/) | Automated tests and test-only fixtures |
 
 The [experiments](docs/experiments.md) are recorded for history; their
 standalone launchers have been retired. The silent fake renderer is retained
