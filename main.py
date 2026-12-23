@@ -11,7 +11,9 @@ import websockets
 from qobuz_proxy.auth import QobuzAPIClient
 
 from controller import Controller, read_commands
-from qobuz import create_app, loudness_factory
+from qobuz import QobuzSource, create_app, loudness_factory
+from audio.pcm import AlsaPcm
+from sources import SourceManager, load_stations
 
 
 def authenticated_client(app):
@@ -114,10 +116,19 @@ class ControllerService:
             print(f"Controller command failed ({type(exc).__name__}). Try again when connected.")
 
 
-async def orchestrate(app, service, interactive=True):
+async def orchestrate(app, service, interactive=True, sources=None):
     renderer = asyncio.create_task(app.run())
     worker = asyncio.create_task(service.run())
-    console = asyncio.create_task(read_commands(service.command)) if interactive else None
+    async def command(line):
+        try:
+            if sources:
+                await sources.command(line, service.command)
+            else:
+                await service.command(line)
+        except Exception as exc:
+            print(f"Source command failed ({type(exc).__name__}).")
+
+    console = asyncio.create_task(read_commands(command)) if interactive else None
     try:
         if console:
             done, _ = await asyncio.wait((renderer, console), return_when=asyncio.FIRST_COMPLETED)
@@ -135,6 +146,8 @@ async def orchestrate(app, service, interactive=True):
             console.cancel()
             tasks.append(console)
         await asyncio.gather(*tasks, return_exceptions=True)
+        if sources:
+            await sources.shutdown()
         if not renderer.done():
             app._shutdown_event.set()
             await renderer
@@ -145,14 +158,32 @@ async def run(args):
     # Stable across reconnects, distinct from the configured renderer.
     device_uuid = uuid.uuid5(uuid.UUID(app._config.speakers[0].uuid), "Loudness Controller").bytes
     service = ControllerService(app, device_uuid)
-    print("Integrated MVP. Console transport targets the account's active Qobuz renderer.")
-    with loudness_factory(app, args.device, args.decoder):
-        await orchestrate(app, service, interactive=sys.stdin.isatty())
+    async def stop_qobuz():
+        for speaker in list(app._speakers):
+            player = speaker._player
+            backend = speaker._backend
+            if isinstance(backend, QobuzSource):
+                # Invalidate pending upstream commands and report a normal stop.
+                # A superseded upstream stop must still release the backend.
+                if player:
+                    player.invalidate_pending_commands()
+                try:
+                    if player:
+                        await player.stop_playback()
+                finally:
+                    await backend.stop()
+
+    pcm = AlsaPcm(args.device or app._config.speakers[0].audio_device)
+    sources = SourceManager(pcm, load_stations(args.radio), stop_qobuz)
+    print("Sources: qobuz, radio <preset>, radio (list presets), source (current source).")
+    with loudness_factory(app, args.device, args.decoder, sources):
+        await orchestrate(app, service, interactive=sys.stdin.isatty(), sources=sources)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--device")
+    parser.add_argument("--radio", type=Path, default=Path("radio.example.yaml"))
     parser.add_argument("--decoder", choices=("pyav", "flac"), default="pyav")
     asyncio.run(run(parser.parse_args()))

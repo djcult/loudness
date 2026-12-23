@@ -1,0 +1,19 @@
+stations:
+  lounge:
+    name: Pure Lounge
+    url: https://mscp4.live-streams.nl:8142/lounge.ogg
+  salad:
+    name: SomaFM Groove Salad
+    url: https://hls.somafm.com/hls/groovesalad/FLAC/program.m3u8
+  radiotrance:
+    name: Radio Club 80 Trance
+    url: https://stream.radioclub80.cl:8052/trance80.flac
+  lapfox:
+    name: LapFox Radio
+    url: https://radio.lapfoxradio.com/radio/8000/stream-flac.flac
+  bfm:
+    name: 95bFM Auckland
+    url: https://streams.95bfm.com/stream112
+  isekoi:
+    name: ISEKOI Radio - Chill Zone
+    url: https://public.isekoi-radio.com/listen/chill/radio.flac

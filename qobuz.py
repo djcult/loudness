@@ -22,10 +22,11 @@ log = logging.getLogger("loudness")
 class QobuzSource(AudioBackend):
     """Translate upstream transport commands to one exclusive playback task."""
 
-    def __init__(self, name, player, refresh):
+    def __init__(self, name, player, refresh, allowed=lambda: True):
         super().__init__(name)
         self.player = player
         self.refresh = refresh
+        self.allowed = allowed
         self._task = None
         self._lock = asyncio.Lock()
         self._resource = None
@@ -42,7 +43,7 @@ class QobuzSource(AudioBackend):
         )
 
     async def set_next_track(self, url, metadata, queue_item_id=0) -> bool:
-        if not self.supports_gapless or self._state != PlaybackState.PLAYING:
+        if not self.allowed() or not self.supports_gapless or self._state != PlaybackState.PLAYING:
             return False
         resource = self._resource_for(url, metadata)
 
@@ -74,6 +75,8 @@ class QobuzSource(AudioBackend):
             self._task = None
 
     async def _start(self, offset_ms):
+        if not self.allowed():
+            raise RuntimeError("Qobuz source is not selected")
         ready = asyncio.get_running_loop().create_future()
         self._notify_state_change(PlaybackState.LOADING)
 
@@ -117,6 +120,8 @@ class QobuzSource(AudioBackend):
 
     async def play(self, url: str, metadata: BackendTrackMetadata) -> None:
         async with self._lock:
+            if not self.allowed():
+                raise RuntimeError("Qobuz source is not selected")
             await self._cancel()
             self.player.clear_next()
             self._track_id = metadata.track_id
@@ -132,7 +137,7 @@ class QobuzSource(AudioBackend):
 
     async def resume(self) -> bool:
         async with self._lock:
-            if self._state != PlaybackState.PAUSED:
+            if not self.allowed() or self._state != PlaybackState.PAUSED:
                 return False
             try:
                 await self._start(self.player.position_ms)
@@ -143,7 +148,7 @@ class QobuzSource(AudioBackend):
 
     async def seek(self, position_ms: int) -> None:
         async with self._lock:
-            if self._state not in (PlaybackState.PAUSED, PlaybackState.PLAYING):
+            if not self.allowed() or self._state not in (PlaybackState.PAUSED, PlaybackState.PLAYING):
                 return
             await self._cancel()
             self.player.position_ms = max(0, position_ms)
@@ -193,7 +198,7 @@ def playback_config(path: Path):
 
 
 @contextmanager
-def loudness_factory(app: QobuzProxy, device: str | None = None, decoder="pyav"):
+def loudness_factory(app: QobuzProxy, device: str | None = None, decoder="pyav", sources=None):
     """Scope the upstream 1.9.0 speaker factory override to this app's lifetime."""
     if __version__ != "1.9.0" or getattr(upstream_speaker, "BackendFactory", None) is not BackendFactory:
         raise RuntimeError("Unexpected Qobuz Proxy factory or version. Check the integration tests.")
@@ -212,8 +217,9 @@ def loudness_factory(app: QobuzProxy, device: str | None = None, decoder="pyav")
                 return await super().create_from_config(config)
             if not backend.local.fixed_volume:
                 raise RuntimeError("Loudness requires fixed volume")
-            output = AlsaPcm(device or backend.local.device)
-            return QobuzSource("Loudness ALSA", AudioPlayer(output, decoder), refresh)
+            output = sources.pcm if sources else AlsaPcm(device or backend.local.device)
+            allowed = sources.qobuz_allowed if sources else lambda: True
+            return QobuzSource("Loudness ALSA", AudioPlayer(output, decoder), refresh, allowed)
 
     # Speaker imports its own reference. Leave the global backend registry alone.
     upstream_speaker.BackendFactory = LoudnessBackendFactory

@@ -1,5 +1,28 @@
 # Loudness
 
+## Two-source MVP — ADR-003
+
+Run `sh mvp.sh` as before. The first run creates `.probe/radio.yaml` from
+`radio.example.yaml`, so you can edit station names, URLs and order without
+changing the code. Restart to reload the file. Qobuz is selected at startup.
+
+| Console command | Action |
+| --- | --- |
+| `radio` | List radio presets |
+| `radio lounge` | Switch to Pure Lounge (or use another preset ID) |
+| `source` | Show selected source |
+| `next` / `prev` | Next/previous track for Qobuz, preset for radio |
+| `pause` / `play` | Pause/resume Qobuz or stop/reopen live radio |
+| `qobuz` | Stop radio and re-enable Qobuz, then start playback |
+| `quit` | Stop the MVP |
+
+The presets are lounge, salad, radiotrance, lapfox, bfm and isekoi.
+Radio always uses PyAV; the optional FLAC subprocess remains available for
+Qobuz. The same explicit ALSA hw device is shared exclusively between sources.
+To prevent delayed renderer commands stealing audio from radio, switch back
+with `qobuz` before pressing Play in the Qobuz app. The app may otherwise
+report a playback error. See [ADR-003](docs/adr-003.md).
+
 ## Integrated MVP — ADR-002
 
 Run `sh mvp.sh` in an interactive terminal. It starts the fixed-volume ALSA

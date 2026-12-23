@@ -8,4 +8,8 @@ config="$QOBUZPROXY_DATA_DIR/alsa.yaml"
 if [ ! -e "$config" ]; then
     cp alsa.example.yaml "$config"
 fi
-exec uv run python main.py --config "$config" ${1:+--device "$1"} --decoder "${LOUDNESS_DECODER:-pyav}"
+radio="$QOBUZPROXY_DATA_DIR/radio.yaml"
+if [ ! -e "$radio" ]; then
+    cp radio.example.yaml "$radio"
+fi
+exec uv run python main.py --config "$config" --radio "$radio" ${1:+--device "$1"} --decoder "${LOUDNESS_DECODER:-pyav}"
