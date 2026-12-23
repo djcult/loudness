@@ -215,13 +215,19 @@ When playback stops and metadata is absent the display clears.
 Image download/decode and HID rendering are independent of PCM playback.
 A failed or absent device leaves playback running; restart to retry.
 Use the existing udev permissions for the Stream Deck.
-The brightness is 50%, scroll target 12 FPS. The launcher creates
-`.probe/streamdeck.yaml` if missing; change the pauses and restart:
+The brightness is 50%; the default animation target is 24 FPS. The launcher creates
+`.probe/streamdeck.yaml` if missing; change the pauses, target frame rate or speed and restart:
 
 ```yaml
 scroll_start_hold_seconds: 2.5
 scroll_end_hold_seconds: 3.0
+scroll_fps: 24
+scroll_speed_px_per_second: 48
 ```
+
+The refresh interval includes render and USB time; slower hardware may miss
+frames rather than queue them. Existing files missing the new fields get the
+defaults automatically.
 
 Automated tests use Pillow and a simulated device; run
 `uv run --extra streamdeck python -m unittest -v` to include the rendering tests.

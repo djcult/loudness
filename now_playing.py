@@ -47,11 +47,12 @@ class NowPlayingRenderer:
     """Build a gap-aware cover mosaic and a continuous bottom-row title."""
 
     def __init__(self, key_size, gap=GAP, start_hold=START_HOLD_SECONDS,
-                 end_hold=END_HOLD_SECONDS):
+                 end_hold=END_HOLD_SECONDS, speed=SCROLL_SPEED):
         self.key_size = key_size
         self.gap = gap
         self.start_hold = start_hold
         self.end_hold = end_hold
+        self.speed = speed
         w, h = key_size
         self.width = canvas_size(key_size, gap)[0]
         self.height = h
@@ -112,7 +113,7 @@ class NowPlayingRenderer:
         mask = self._text
         viewport = self.width - 2 * self.padding
         overflow = max(0, mask.width - viewport) if mask else 0
-        offset = marquee_offset(overflow, elapsed, start_hold=self.start_hold,
+        offset = marquee_offset(overflow, elapsed, speed=self.speed, start_hold=self.start_hold,
                                 end_hold=self.end_hold)
         if self._last == offset:
             return None

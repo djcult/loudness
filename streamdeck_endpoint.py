@@ -14,13 +14,15 @@ import yaml
 log = logging.getLogger("loudness.streamdeck")
 MAX_ARTWORK_BYTES = 4_000_000
 MAX_ARTWORK_PIXELS = 16_000_000
-FPS = 12
+DEFAULT_FPS = 24
 
 
 @dataclass(frozen=True)
 class StreamDeckSettings:
     scroll_start_hold_seconds: float = 2.5
     scroll_end_hold_seconds: float = 3.0
+    scroll_fps: float = DEFAULT_FPS
+    scroll_speed_px_per_second: float = 48.0
 
 
 def load_streamdeck_settings(path=None):
@@ -32,17 +34,24 @@ def load_streamdeck_settings(path=None):
     if not isinstance(data, dict):
         raise ValueError("Stream Deck configuration must be a mapping")
 
-    def seconds(name, default):
+    def number(name, default, low, high):
         value = data.get(name, default)
         if (isinstance(value, bool) or not isinstance(value, (int, float))
-                or not math.isfinite(value) or not 0 <= value <= 60):
-            raise ValueError(f"{name} must be a number between 0 and 60")
+                or not math.isfinite(value) or not low <= value <= high):
+            raise ValueError(f"{name} must be a number between {low} and {high}")
         return float(value)
 
     return StreamDeckSettings(
-        seconds("scroll_start_hold_seconds", defaults.scroll_start_hold_seconds),
-        seconds("scroll_end_hold_seconds", defaults.scroll_end_hold_seconds),
+        number("scroll_start_hold_seconds", defaults.scroll_start_hold_seconds, 0, 60),
+        number("scroll_end_hold_seconds", defaults.scroll_end_hold_seconds, 0, 60),
+        number("scroll_fps", defaults.scroll_fps, 1, 60),
+        number("scroll_speed_px_per_second", defaults.scroll_speed_px_per_second, 1, 240),
     )
+
+
+def frame_delay(frame_started, now, fps):
+    """Account for render/USB time; do not accumulate or replay late frames."""
+    return max(0.0, 1.0 / fps - max(0.0, now - frame_started))
 
 
 async def native_call(fn, *args):
@@ -85,17 +94,18 @@ async def download_artwork(http, url):
 
 
 class DeckOutput:
-    def __init__(self, config_path=None):
-        self.config_path = config_path
+    def __init__(self, settings=None):
+        self.settings = settings or StreamDeckSettings()
         self.deck = None
         self.previous = [None] * 15
+        self.previous_tiles = [None] * 15
         self.renderer = None
 
     def open(self):
         from StreamDeck.DeviceManager import DeviceManager
         from StreamDeck.ImageHelpers import PILHelper
         from now_playing import NowPlayingRenderer
-        settings = load_streamdeck_settings(self.config_path)
+        settings = self.settings
         decks = DeviceManager().enumerate()
         deck = next((d for d in decks if d.key_count() == 15
                      and d.key_layout() == (3, 5)), None)
@@ -107,7 +117,8 @@ class DeckOutput:
         self.renderer = NowPlayingRenderer(
             deck.key_image_format()["size"],
             start_hold=settings.scroll_start_hold_seconds,
-            end_hold=settings.scroll_end_hold_seconds)
+            end_hold=settings.scroll_end_hold_seconds,
+            speed=settings.scroll_speed_px_per_second)
         deck.reset()
         deck.set_brightness(50)
 
@@ -117,10 +128,13 @@ class DeckOutput:
             return
         for i, tile in enumerate(tiles):
             # Compare pixels before encoding; unchanged rows need no USB writes.
+            if tile is self.previous_tiles[i]:
+                continue
             pixels = tile.tobytes()
             if pixels != self.previous[i]:
                 self.deck.set_key_image(i, self.to_native(self.deck, tile))
                 self.previous[i] = pixels
+            self.previous_tiles[i] = tile
 
     def close(self):
         if self.deck is not None:
@@ -133,7 +147,6 @@ class DeckOutput:
 
 async def run_streamdeck(player, output=None, config_path=None):
     """Consume latest snapshots at a display cadence; audio never waits for USB."""
-    output = output if output is not None else DeckOutput(config_path)
     artwork_task = None
     cache = OrderedDict()
     artwork = None
@@ -143,11 +156,15 @@ async def run_streamdeck(player, output=None, config_path=None):
     loop = asyncio.get_running_loop()
     started = loop.time()
     try:
+        settings = load_streamdeck_settings(config_path)
+        output = output if output is not None else DeckOutput(settings)
         await native_call(output.open)
-        log.info("Stream Deck now playing display ready (display only)")
+        log.info("Stream Deck now playing display ready (display only, target %.1f FPS)",
+                 settings.scroll_fps)
         timeout = aiohttp.ClientTimeout(total=8)
         async with aiohttp.ClientSession(timeout=timeout) as http, player.subscribe() as events:
             while True:
+                frame_started = loop.time()
                 try:
                     state = events.get_nowait().active
                 except asyncio.QueueEmpty:
@@ -179,7 +196,7 @@ async def run_streamdeck(player, output=None, config_path=None):
                         if len(cache) > 4:
                             cache.popitem(last=False)
                 await native_call(output.show, title, artwork, loop.time() - started)
-                await asyncio.sleep(1 / FPS)
+                await asyncio.sleep(frame_delay(frame_started, loop.time(), settings.scroll_fps))
     except asyncio.CancelledError:
         raise
     except Exception as exc:
@@ -188,7 +205,8 @@ async def run_streamdeck(player, output=None, config_path=None):
         if artwork_task:
             artwork_task.cancel()
             await asyncio.gather(artwork_task, return_exceptions=True)
-        try:
-            await native_call(output.close)
-        except Exception as exc:
-            log.warning("Stream Deck close failed (%s)", type(exc).__name__)
+        if output is not None:
+            try:
+                await native_call(output.close)
+            except Exception as exc:
+                log.warning("Stream Deck close failed (%s)", type(exc).__name__)

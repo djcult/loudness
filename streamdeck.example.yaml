@@ -1,3 +1,6 @@
 # Seconds to hold the title before scrolling and at the end before restarting.
 scroll_start_hold_seconds: 2.5
 scroll_end_hold_seconds: 3.0
+# Target refresh rate and marquee velocity in virtual pixels per second.
+scroll_fps: 24
+scroll_speed_px_per_second: 48

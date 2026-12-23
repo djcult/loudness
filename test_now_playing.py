@@ -115,6 +115,8 @@ class MarqueeTest(unittest.TestCase):
         from streamdeck_endpoint import load_streamdeck_settings
         settings = load_streamdeck_settings()
         self.assertEqual(settings.scroll_end_hold_seconds, 3.0)
+        self.assertEqual(settings.scroll_fps, 24)
+        self.assertEqual(settings.scroll_speed_px_per_second, 48)
         self.assertEqual(marquee_offset(96, 7.49), 96)
         self.assertEqual(marquee_offset(96, 7.5), 0)
         with tempfile.TemporaryDirectory() as tmp:
@@ -131,6 +133,23 @@ class MarqueeTest(unittest.TestCase):
                 path.write_text("scroll_end_hold_seconds: " + bad)
                 with self.assertRaises(ValueError):
                     load_streamdeck_settings(path)
+
+    def test_custom_animation_cadence_and_speed(self):
+        from streamdeck_endpoint import frame_delay, load_streamdeck_settings
+        from now_playing import marquee_offset
+        self.assertAlmostEqual(frame_delay(10, 10.01, 24), 1 / 24 - .01)
+        self.assertEqual(frame_delay(10, 10.1, 24), 0)
+        self.assertEqual(marquee_offset(200, 3.5, speed=48), 48)
+        self.assertEqual(marquee_offset(200, 3.5, speed=24), 24)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "streamdeck.yaml"
+            path.write_text("scroll_fps: 30\nscroll_speed_px_per_second: 36\n")
+            settings = load_streamdeck_settings(path)
+            self.assertEqual(settings.scroll_fps, 30)
+            self.assertEqual(settings.scroll_speed_px_per_second, 36)
+            path.write_text("scroll_fps: 0\n")
+            with self.assertRaises(ValueError):
+                load_streamdeck_settings(path)
 
     def test_changed_tiles_only_sent(self):
         from PIL import Image
