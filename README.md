@@ -1,5 +1,42 @@
 # Loudness
 
+## Standalone controller experiment
+
+Keep `sh play.sh` running and select **Loudness ALSA** from the Qobuz app.
+In a second terminal in this checkout, run `sh controller.sh`. This reads
+the existing sign-in from `.probe/credentials.json` and requests a fresh
+WebSocket token. It starts no speaker, audio backend or HTTP service.
+It depends on the pinned proxy's protobufs and private framing helpers.
+
+The first run is read-only. Check for "Joined Qobuz Connect", a queue
+version and track IDs. Compare the marked item with the phone. Try
+reordering, removing and shuffling on the phone. Check that the player
+keeps playing, remains selected and no extra speaker appears. If the join
+fails, try `sh controller.sh --device-info`. That sends a distinct device
+identity and may add "Loudness Controller" to the picker. Leave the original
+output selected. Never paste login files or tokens into a bug report.
+
+| Command | Probe behaviour |
+| --- | --- |
+| `queue` | Print the latest main queue in server play order. Autoplay extras are counted separately. |
+| `titles` | Fetch artist and title for the first 30 rows, cached for this run. |
+| `refresh` | Request queue and active renderer state again. |
+| `quit` | Close only the controller. Restart manually after disconnect or expiry. |
+
+For transport tests, lower the amplifier volume, verify the active output
+on the phone, then restart with `sh controller.sh --control`. Commands
+affect the account's **currently active renderer**, which can change during
+the test. Try `pause`, `play`, `next` and `prev` one at a time. Wait for
+each reported change before the next command. The probe never selects a
+speaker, edits the queue or changes volume.
+
+The field names in proxy 1.9.0 are provisional. This experiment interprets
+session tag 2 as the active renderer ID and renderer state tag 5 as the
+queue item ID. If the marker disagrees with the phone, stay in read-only
+mode. Skips require a matching item and versioned snapshot, stop at the
+queue boundary and do not implement repeat or autoplay. The live handshake
+and these interpretations still need checking on the account.
+
 ## Qobuz to ALSA
 
 This small player runs Qobuz Connect and audio output in one process.
