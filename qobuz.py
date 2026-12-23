@@ -242,10 +242,14 @@ def source_command_handler(sources):
                 if sources.epoch != epoch:
                     return
                 if mode == "radio" and playing == 2:
-                    if not active or (state.HasField("currentQueueItem")
-                                      and _is_sentinel(state.currentQueueItem)):
+                    if not active:
+                        log.info("Qobuz takeover ignored: Loudness renderer is inactive.")
+                        return
+                    if state.HasField("currentQueueItem") and _is_sentinel(state.currentQueueItem):
+                        log.info("Qobuz takeover ignored: empty queue item.")
                         return
                     if not state.HasField("currentQueueItem") and self.player.current_track is None:
+                        log.info("Qobuz takeover ignored: no current track.")
                         return
                     if not await sources.remote_play(epoch, (self, generation), valid):
                         return

@@ -61,17 +61,50 @@ class TakeoverTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.manager.active, "radio")
         self.handler.handle_message.assert_not_awaited()
 
-    async def test_reconnect_and_inactive_play_do_not_take_over(self):
+    async def test_reconnect_requires_new_active_play(self):
         await self.manager.select_radio("a")
+        stale = self.handler.dispatch_message(41, state(2, 123))
         self.handler.note_disconnected()
-        await self.handler.dispatch_message(41, state(2, 123))
-        self.handler._note_active(True)
+        await stale
         await self.handler.dispatch_message(41, state(2, 123))
         self.assertEqual(self.manager.active, "radio")
         self.handler.handle_message.assert_not_awaited()
-        await self.manager.select_qobuz()
+        self.handler._note_active(True)
+        # Reactivation and paused snapshots do not replace radio.
+        await self.handler.dispatch_message(41, state(3, 123))
+        self.assertEqual(self.manager.active, "radio")
+        msg = state(2, 123)
+        await self.handler.dispatch_message(41, msg)
+        self.assertEqual(self.manager.active, "qobuz")
+        self.handler.handle_message.assert_awaited_with(41, msg, self.handler._generation)
+
+    async def test_radio_started_without_active_renderer(self):
+        self.handler.note_disconnected()
+        await self.manager.select_radio("a")
+        self.handler._note_active(True)
         await self.handler.dispatch_message(41, state(2, 123))
-        self.handler.handle_message.assert_awaited_once()
+        self.assertEqual(self.manager.active, "qobuz")
+
+    async def test_reselected_renderer_can_take_over(self):
+        await self.manager.select_radio("a")
+        self.handler._note_active(False)
+        await self.handler.dispatch_message(41, state(2, 123))
+        self.assertEqual(self.manager.active, "radio")
+        self.handler._note_active(True)
+        await self.handler.dispatch_message(41, state(2, 123))
+        self.assertEqual(self.manager.active, "qobuz")
+
+    async def test_replaced_handler_cannot_take_over(self):
+        await self.manager.select_radio("a")
+        old = self.handler
+        self.handler = source_command_handler(self.manager)(Mock())
+        self.handler._note_active(True)
+        self.handler.handle_message = AsyncMock()
+        await old.dispatch_message(41, state(2, 123))
+        self.assertEqual(self.manager.active, "radio")
+        old.handle_message.assert_not_awaited()
+        await self.handler.dispatch_message(41, state(2, 123))
+        self.assertEqual(self.manager.active, "qobuz")
 
     async def test_pause_during_slow_radio_release(self):
         # Simulate native ALSA/decoder cancellation waiting for a blocking read.
