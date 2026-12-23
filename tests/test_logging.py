@@ -1,3 +1,4 @@
+import logging
 import os
 from pathlib import Path
 import shutil
@@ -94,3 +95,27 @@ for name in ('qobuz_proxy', 'qobuz_proxy.playback.player', 'loudness', 'audio.pl
             self.assertEqual(custom.read_text(), "existing UUID and settings")
             self.assertEqual((legacy / "alsa.yaml").read_text(), "legacy settings")
             self.assertTrue((config / "dsp.yaml").exists())
+
+    def test_error_log_is_shared_private_and_error_only(self):
+        from diagnostics import install_error_log
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "state" / "errors.log"
+            root = logging.getLogger()
+            handler = install_error_log(path)
+            self.assertIsNotNone(handler)
+            try:
+                logging.getLogger("future.endpoint").error("endpoint test marker")
+                logging.getLogger("audio.eq").critical("clipping test marker")
+                logging.getLogger("audio.eq").warning("warning not persisted")
+                handler.flush()
+                data = path.read_text()
+                self.assertIn("future.endpoint - ERROR - endpoint test marker", data)
+                self.assertIn("audio.eq - CRITICAL - clipping test marker", data)
+                self.assertNotIn("warning not persisted", data)
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(handler.backupCount, 3)
+                handler.doRollover()
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            finally:
+                root.removeHandler(handler)
+                handler.close()

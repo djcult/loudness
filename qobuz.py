@@ -11,13 +11,14 @@ from qobuz_proxy import QobuzProxy, __version__, load_config, speaker as upstrea
 from qobuz_proxy.backends import AudioBackend, BackendFactory, BackendTrackMetadata, PlaybackState
 from qobuz_proxy.cli import setup_logging
 from qobuz_proxy.playback.command_handler import (
-    PlaybackCommandHandler, MSG_TYPE_SET_STATE, _is_sentinel,
+    PlaybackCommandHandler, MSG_TYPE_SET_ACTIVE, MSG_TYPE_SET_STATE, _is_sentinel,
 )
 
 from audio.decoder import UrlRejected
 from audio.pcm import AlsaPcm
 from audio.player import AudioPlayer, PlayableResource
 from control_model import Status, Track
+from diagnostics import default_error_log, install_error_log
 
 log = logging.getLogger("loudness")
 
@@ -220,7 +221,20 @@ def source_command_handler(sources):
             super().__init__(*args, **kwargs)
             self._stop_revision = 0
 
+        def note_disconnected(self):
+            super().note_disconnected()
+            if sources.active in ("radio", "switching"):
+                # Upstream also uses this reset on connection establishment.
+                log.info("Qobuz renderer ownership reset: source=%s generation=%s",
+                         sources.active, self._generation)
+
         def dispatch_message(self, msg_type, message):
+            if msg_type == MSG_TYPE_SET_ACTIVE and message.HasField("srvrRndrSetActive"):
+                task = super().dispatch_message(msg_type, message)
+                if sources.active in ("radio", "switching"):
+                    log.info("Qobuz renderer SET_ACTIVE: active=%s generation=%s source=%s",
+                             self._active, self._generation, sources.active)
+                return task
             if msg_type != MSG_TYPE_SET_STATE or not message.HasField("srvrRndrSetState"):
                 return super().dispatch_message(msg_type, message)
             state = message.srvrRndrSetState
@@ -232,6 +246,14 @@ def source_command_handler(sources):
             generation = self._generation
             mode = sources.active
             active = self._active
+            if mode in ("radio", "switching"):
+                item = ("empty" if _is_sentinel(state.currentQueueItem) else "present"
+                        ) if state.HasField("currentQueueItem") else "absent"
+                intent = {1: "STOPPED", 2: "PLAYING", 3: "PAUSED", None: "unspecified"}.get(playing, playing)
+                log.info("Qobuz renderer SET_STATE: intent=%s item=%s loaded=%s active=%s "
+                         "generation=%s source=%s epoch=%s",
+                         intent, item, self.player.current_track is not None, active,
+                         generation, mode, epoch)
 
             def valid():
                 return (self._active and self._generation == generation
@@ -240,6 +262,8 @@ def source_command_handler(sources):
 
             async def dispatch():
                 if sources.epoch != epoch:
+                    if mode in ("radio", "switching") and playing == 2:
+                        log.info("Qobuz takeover ignored: source epoch changed.")
                     return
                 if mode == "radio" and playing == 2:
                     if not active:
@@ -254,6 +278,7 @@ def source_command_handler(sources):
                     if not await sources.remote_play(epoch, (self, generation), valid):
                         return
                 elif mode == "switching" and playing == 2:
+                    log.info("Qobuz takeover ignored: local source handover in progress.")
                     return
                 await self.handle_message(msg_type, message, generation)
 
@@ -320,6 +345,7 @@ def create_app(config_path: Path, device: str | None, decoder: str, quiet_qobuz=
         raise SystemExit("Use an explicit ALSA hw: device, e.g. hw:Interface,0")
     config = playback_config(config_path)
     configure_logging(config.logging.level, quiet_qobuz)
+    install_error_log(default_error_log())
     log.warning("ALSA %s at fixed full digital level. Set volume on the amplifier.",
                 device or config.speakers[0].audio_device)
     app = QobuzProxy(config)

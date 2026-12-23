@@ -1,6 +1,8 @@
 """Integer PCM EQ using stateful SOS filters. Loaded on demand."""
 
+import logging
 import math
+import time
 
 import numpy as np
 from scipy.signal import sosfilt
@@ -48,9 +50,12 @@ def decode(data, fmt):
     return values.astype(np.float64).reshape(-1, fmt.channels)
 
 
-def encode(samples, bits):
+def encode(samples, bits, monitor=None):
     limit = 1 << (bits - 1)
-    values = np.clip(np.rint(samples), -limit, limit - 1)
+    rounded = np.rint(samples)
+    if monitor is not None:
+        monitor.observe(rounded, limit)
+    values = np.clip(rounded, -limit, limit - 1)
     if bits == 24:
         integers = values.astype(np.int32).ravel()
         packed = np.empty((integers.size, 3), dtype=np.uint8)
@@ -58,6 +63,44 @@ def encode(samples, bits):
             packed[:, i] = (integers >> (8 * i)) & 0xff
         return packed.tobytes()
     return values.astype("<i2" if bits == 16 else "<i4").tobytes()
+
+
+class ClippingMonitor:
+    """Count sample saturations before quantization, not full-scale source PCM."""
+
+    def __init__(self, fmt, profile, interval=5.0):
+        self.fmt = fmt
+        self.profile = profile
+        self.interval = interval
+        self.last_report = None
+        self.count = 0
+        self.peak = 0.
+
+    def observe(self, rounded, limit):
+        # Fast extrema check first; only allocate comparison masks on overflow.
+        low, high = float(rounded.min()), float(rounded.max())
+        if low < -limit or high > limit - 1:
+            self.count += int(np.count_nonzero((rounded < -limit) | (rounded > limit - 1)))
+            self.peak = max(self.peak, abs(low) / limit, abs(high) / limit)
+        if self.count and (self.last_report is None or
+                           time.monotonic() - self.last_report >= self.interval):
+            self.flush()
+
+    def flush(self):
+        if not self.count:
+            return
+        logging.getLogger("audio.eq").error(
+            "DSP clipping: profile=%s rate=%d Hz clipped_samples=%d peak=%+.3f dBFS",
+            self.profile or "off (fade)", self.fmt.sample_rate, self.count,
+            20 * math.log10(self.peak))
+        self.last_report = time.monotonic()
+        self.count = 0
+        self.peak = 0.
+
+    def select(self, profile):
+        self.flush()
+        self.profile = profile
+        self.last_report = None
 
 
 class Filter:
@@ -85,6 +128,7 @@ class EqStream:
         self.target = initial
         self.fade_frames = max(1, fmt.sample_rate // 50)
         self.elapsed = self.fade_frames
+        self.clipping = ClippingMonitor(fmt, initial)
 
     @property
     def bypassed(self):
@@ -92,6 +136,7 @@ class EqStream:
 
     def process(self, data, target):
         if target != self.target:
+            self.clipping.select(target)
             self.start = self.weights.copy()
             self.target = target
             self.elapsed = 0
@@ -100,7 +145,8 @@ class EqStream:
         if self.elapsed == self.fade_frames:
             if target not in self.filters:
                 self.filters[target] = Filter(self.fmt, self.profiles[target])
-            return encode(self.filters[target].process(decode(data, self.fmt)), self.fmt.bits_per_sample)
+            return encode(self.filters[target].process(decode(data, self.fmt)),
+                          self.fmt.bits_per_sample, self.clipping)
         frame_bytes = self.fmt.channels * (self.fmt.bits_per_sample // 8)
         frames = len(data) // frame_bytes
         if target is None:
@@ -130,4 +176,4 @@ class EqStream:
         if self.elapsed == self.fade_frames:
             self.start = self.weights = {target: 1.}
             self.filters = {name: f for name, f in self.filters.items() if name == target}
-        return encode(result, self.fmt.bits_per_sample) + data[count:]
+        return encode(result, self.fmt.bits_per_sample, self.clipping) + data[count:]

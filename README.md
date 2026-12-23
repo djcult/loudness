@@ -325,6 +325,9 @@ qobuz-proxy. Use a clean shell without unrelated production overrides.
 | `dsp <profile>` | Select and enable a named DSP profile (e.g. `dsp loudness`) |
 | `quit` | Shut down both controller and renderer and release audio |
 
+Automatic queue updates print only a short summary; use `queue`, `qobuz queue` or
+`titles` for track details.
+
 The facade requires a confirmed locally active Loudness renderer before sending
 Qobuz transport, rechecking ownership under the upstream send lock.
 Confirm the configured renderer (default LOUDNESS) is selected in the Qobuz app; selection changes are
@@ -351,6 +354,12 @@ generation and source epoch and waits for radio to release ALSA. Playback
 directed at another device does not take over. The protocol does not distinguish
 an intentional PLAYING command from a restored PLAYING snapshot, so a reconnect
 that restores active playback on Loudness may also reclaim the source.
+
+When radio is selected, Loudness logs renderer ownership resets, activation,
+incoming SET_STATE intent and takeover rejections at INFO, even with
+`--quiet-qobuz`. If takeover fails, use `source` and `session-check` and
+capture those logs around the attempted Play. A joined controller/queue alone
+does not establish that the renderer received a Play command.
 
 ### DSP profiles
 
@@ -381,7 +390,13 @@ DSP stage performs float64 SOS filtering, rounds and saturates to signed
 The 32-bit output retains sub-16-bit precision from the preamp and EQ rather
 than quantizing back to the original source depth. No dither is applied.
 Use sufficient negative preamp to limit clipping. Peak transients may still
-clip.
+clip. The shared DSP stage detects sample clipping immediately before integer
+saturation and records an ERROR with profile, rate, clipped sample count and
+pre-clamp peak in dBFS. The first event is immediate; repeated overflows are
+aggregated at five-second intervals and pending counts are flushed on DSP
+profile changes or PCM close. This is sample-peak monitoring, not intersample
+true-peak, source/mastering clipping or analogue overload detection. Monitoring
+runs only when DSP processes samples, including fades; bypass is unchanged.
 
 Changing profiles or enabling/disabling DSP crossfades over 20 ms without
 changing the PCM rate or format. The fully bypassed path forwards existing
@@ -392,6 +407,20 @@ The profile applies equally to radio and Qobuz. Use `dsp loudness` to enable
 it, `dsp off` to bypass and `dsp` to show status. Runtime changes do not rewrite
 configuration; `profile` selects the default profile at startup and
 `enabled: true` activates it immediately.
+
+### Error log
+
+Every component can publish via Python's standard `logging.getLogger(__name__).error(...)`.
+ERROR and CRITICAL events reaching the root logger are printed as usual and
+persisted to `${XDG_STATE_HOME:-$HOME/.local/state}/loudness/errors.log`.
+The file rotates at 1 MiB with three backups and private permissions. Keep
+it private as third-party error messages can contain diagnostic details.
+
+```sh
+tail -F "${XDG_STATE_HOME:-$HOME/.local/state}/loudness/errors.log"
+grep 'DSP clipping' "${XDG_STATE_HOME:-$HOME/.local/state}/loudness/errors.log"
+```
+
 
 ### Gapless playback
 

@@ -132,8 +132,10 @@ class Controller:
                     return
                 rows = [rows[i] for i in order]
             self.rows, self.version = rows, q.queueVersion
-            print("Shuffle", "on" if q.shuffleMode else "off", "· autoplay extras", len(q.autoplayTracks))
-            self.show()
+            # Keep the mirror current without dumping every track on each update.
+            print(f"Queue {self.version.major}.{self.version.minor} · {len(rows)} tracks"
+                  f" · shuffle {'on' if q.shuffleMode else 'off'}"
+                  f" · autoplay extras {len(q.autoplayTracks)}")
         elif kind == 88:
             self.version = None
             print("Queue request rejected. Use refresh.")

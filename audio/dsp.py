@@ -109,6 +109,7 @@ class DspOutput:
                 self.stream = EqStream(self.format, self.settings.profiles, self.initial)
             data = self.stream.process(data, active)
             if self.stream.bypassed:
+                self.stream.clipping.flush()
                 self.stream = None
         self.initial = None
         return self.output.write(data)
@@ -123,5 +124,9 @@ class DspOutput:
         self.output.drop()
 
     def close(self):
-        self.stream = self.format = self.input_format = self.initial = None
-        self.output.close()
+        try:
+            if self.stream is not None:
+                self.stream.clipping.flush()
+        finally:
+            self.stream = self.format = self.input_format = self.initial = None
+            self.output.close()

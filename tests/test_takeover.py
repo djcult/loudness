@@ -78,6 +78,25 @@ class TakeoverTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.manager.active, "qobuz")
         self.handler.handle_message.assert_awaited_with(41, msg, self.handler._generation)
 
+    async def test_reconnect_diagnostics_distinguish_renderer_activation_and_play(self):
+        await self.manager.select_radio("a")
+        with self.assertLogs("loudness", level="INFO") as captured:
+            self.handler.note_disconnected()
+            activate = payload.QConnectMessage(messageType=43)
+            activate.srvrRndrSetActive.active = True
+            await self.handler.dispatch_message(43, activate)
+            await self.handler.dispatch_message(41, state(3, 123))
+            self.assertEqual(self.manager.active, "radio")
+            self.handler.player.current_track = None
+            await self.handler.dispatch_message(41, state(2))
+            self.assertEqual(self.manager.active, "radio")
+        log = "\n".join(captured.output)
+        self.assertIn("ownership reset", log)
+        self.assertIn("SET_ACTIVE: active=True", log)
+        self.assertIn("SET_STATE: intent=PAUSED item=present", log)
+        self.assertIn("SET_STATE: intent=PLAYING item=absent loaded=False", log)
+        self.assertIn("no current track", log)
+
     async def test_radio_started_without_active_renderer(self):
         self.handler.note_disconnected()
         await self.manager.select_radio("a")

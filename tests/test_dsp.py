@@ -186,6 +186,46 @@ class DspTest(unittest.TestCase):
             raw = encode(np.array([[1e20, -1e20]]), bits)
             self.assertEqual(list(decode(raw, fmt)[0]), [2**(bits-1)-1, -2**(bits-1)])
 
+    def test_clipping_monitor_reports_only_actual_saturation_and_throttles(self):
+        import numpy as np
+        from audio.eq import ClippingMonitor, encode
+        limit = 2**31
+        monitor = ClippingMonitor(self.fmt, "test")
+        with patch("audio.eq.time.monotonic", return_value=0), patch(
+                "audio.eq.logging.getLogger") as logger:
+            encode(np.array([[limit-1., -float(limit)]]), 32, monitor)
+            logger.assert_not_called()
+            clipped = np.array([[2.*limit, -2.*limit]])
+            raw = encode(clipped, 32, monitor)
+            self.assertEqual(int.from_bytes(raw[:4], "little", signed=True), limit-1)
+            self.assertEqual(int.from_bytes(raw[4:], "little", signed=True), -limit)
+            self.assertEqual(logger.return_value.error.call_count, 1)
+            args = logger.return_value.error.call_args.args
+            self.assertEqual(args[1:4], ("test", 48000, 2))
+            self.assertAlmostEqual(args[4], 6.0206, places=3)
+            encode(clipped, 32, monitor)
+            self.assertEqual(logger.return_value.error.call_count, 1)
+            monitor.flush()
+            self.assertEqual(logger.return_value.error.call_count, 2)
+
+    def test_boosted_dsp_clipping_logged_on_shared_output(self):
+        import numpy as np
+        from audio.eq import encode
+        self.settings.profiles["boost"] = Profile(0, (Band("peak", 1000, 12),))
+        self.settings.selected = "boost"
+        self.settings.enabled = True
+        output = DspOutput(Mock(), self.settings)
+        output.open(self.fmt)
+        phase = np.arange(4800) * 2*np.pi*1000/48000
+        samples = np.column_stack((np.sin(phase), np.zeros_like(phase))) * (2**30)
+        with self.assertLogs("audio.eq", level="ERROR") as captured:
+            output.write(encode(samples, 32))
+            output.write(encode(samples, 32))
+            output.close()
+        self.assertIn("DSP clipping: profile=boost rate=48000 Hz", captured.output[0])
+        self.assertEqual(len(captured.output), 2)
+
+
 
 class DspRoutingTest(unittest.IsolatedAsyncioTestCase):
     async def test_command_works_for_both_sources(self):
