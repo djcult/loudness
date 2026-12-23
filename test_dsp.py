@@ -24,18 +24,18 @@ class DspTest(unittest.TestCase):
             self.assertIs(pcm.write.call_args.args[0], data)
             output.close()
 
-    def test_original_profile(self):
+    def test_loudness_profile(self):
         profile = self.settings.profiles["loudness"]
-        self.assertEqual(profile.preamp_db, -5)
+        self.assertEqual(profile.preamp_db, -6)
         self.assertEqual([(b.type, b.frequency_hz, b.gain_db, b.slope) for b in profile.filters],
-                         [("low_shelf", 120, 4, .5), ("high_shelf", 3500, 1, .5)])
+                         [("low_shelf", 160, 6, .5), ("high_shelf", 3500, 1, .5)])
 
     def test_frequency_response(self):
         import numpy as np
         from scipy.signal import sosfreqz
         from audio.eq import coefficients
         for rate in (44100, 48000, 96000, 192000):
-            for band, expected in [(Band("low_shelf", 120, 4), [4, 2, 0]),
+            for band, expected in [(Band("low_shelf", 160, 6), [6, 3, 0]),
                                    (Band("high_shelf", 3500, 1), [0, .5, 1]),
                                    (Band("peak", 1000, -6, q=2), [0, -6, 0])]:
                 _, response = sosfreqz([coefficients(band, rate)], worN=[1, band.frequency_hz, rate/2-1], fs=rate)

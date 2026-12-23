@@ -8,8 +8,8 @@ to enable the loudness preset. Type `dsp off` to return to bit-perfect
 bypass, `dsp toggle` to switch, and `dsp` to show the selected profile.
 
 The first run copies `dsp.example.yaml` to `.probe/dsp.yaml`. Edit this file
-to change or add named profiles, then restart. The original proxy preset has
--5 dB preamp, +4 dB low shelf at 120 Hz and +1 dB high shelf at 3500 Hz,
+to change or add named profiles, then restart. The loudness preset has
+-6 dB preamp, +6 dB low shelf at 160 Hz and +1 dB high shelf at 3500 Hz,
 both slope 0.5. Filters can be cascaded in any order: `low_shelf`,
 `high_shelf` (with `slope`), and `peak` (with `q`). Type `dsp <profile>`
 to select and enable a named profile. Set `enabled: true` in your configuration

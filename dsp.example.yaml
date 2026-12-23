@@ -3,11 +3,11 @@ enabled: false
 profile: loudness
 profiles:
   loudness:
-    preamp_db: -5.0
+    preamp_db: -6.0
     filters:
       - type: low_shelf
-        frequency_hz: 120
-        gain_db: 4.0
+        frequency_hz: 160
+        gain_db: 6.0
         slope: 0.5
       - type: high_shelf
         frequency_hz: 3500
