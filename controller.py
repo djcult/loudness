@@ -1,73 +1,15 @@
-"""Standalone Qobuz Connect controller experiment. No speaker or audio backend."""
+"""Qobuz Connect controller protocol and queue mirror (no socket ownership)."""
 
-import argparse
 import asyncio
-from collections import Counter
-import logging
 import re
-import sys
 import uuid
-from pathlib import Path
 
-import yaml
-
-import websockets
-from qobuz_proxy.auth import QobuzAPIClient, load_user_token
-from qobuz_proxy.auth.oauth import OAUTH_APP_ID, OAUTH_APP_SECRET
-from qobuz_proxy.connect.protocol import MessageType, ProtocolCodec, QUALITY_TO_PROTOCOL
-from qobuz_proxy.config import DEVICE_TYPES, load_config
-from qobuz_proxy.proto import common, envelope, payload
+from qobuz_proxy.proto import common, payload
 from control_model import Action, CommandResult, Track
-
-
-def frames(codec, data):
-    # One binary WebSocket message can carry several QWS envelopes.
-    while data:
-        size, start = codec._decode_varint(data, 1)
-        if size < 0 or start + size > len(data):
-            raise ValueError("Incomplete envelope")
-        frame = codec.decode_frame(data[:start + size])
-        data = data[start + size:]
-        if frame:
-            yield frame
 
 
 def clean(value):
     return "".join(c for c in value if c.isprintable())[:120]
-
-
-DEFAULT_CONTROLLER_NAME = "Loudness Controller"
-
-
-def load_controller_name(path: Path):
-    if not path.exists():
-        return DEFAULT_CONTROLLER_NAME
-    config = yaml.safe_load(path.read_text()) or {}
-    name = config.get("name", DEFAULT_CONTROLLER_NAME) if isinstance(config, dict) else None
-    if not isinstance(name, str) or not name.strip() or not name.isprintable():
-        raise ValueError("Controller name must be a nonempty printable string")
-    return name.strip()
-
-
-def renderer_device_info(path: Path):
-    """Build the renderer's advertised device information for the isolated toy test."""
-    if not path.is_file():
-        raise SystemExit("Start sh play.sh before attempting the shared-identity experiment.")
-    config = load_config(path)
-    if len(config.speakers) != 1:
-        raise SystemExit("The shared-identity experiment requires exactly one configured renderer.")
-    speaker = config.speakers[0]
-    info = common.DeviceInfo()
-    info.deviceUuid = uuid.UUID(speaker.uuid).bytes
-    info.friendlyName = speaker.name
-    info.brand = "QobuzProxy"
-    info.model = "Python"
-    info.softwareVersion = "py-1.0.0"
-    info.type = DEVICE_TYPES[speaker.device_type]
-    info.capabilities.minAudioQuality = 1
-    info.capabilities.maxAudioQuality = QUALITY_TO_PROTOCOL.get(speaker.max_quality, 4)
-    info.capabilities.volumeRemoteControl = 1  # Fixed-volume Loudness renderer.
-    return info
 
 
 class ControllerJoinRejected(RuntimeError):
@@ -79,77 +21,17 @@ class ControllerSessionMismatch(RuntimeError):
 
 
 class Controller:
-    def __init__(self, ws, control=False, device_uuid=None, device_name=DEFAULT_CONTROLLER_NAME):
-        self.ws = ws
-        self.control = control
-        self.device_name = device_name
-        self.codec = ProtocolCodec(device_uuid or uuid.uuid4().bytes)
+    def __init__(self, session_uuid):
+        self.expected_session_uuid = session_uuid
         self.session = None
-        self.expected_session_uuid = None
-        self.experimental_join = False
-        self.received_envelopes = Counter()
-        self.received_messages = Counter()
         self.active = self.current = self.version = self.playing = None
         self.rows = []
         self.names = {}
         self.tracks = {}
         self.joined = asyncio.Event()
-        self.lock = asyncio.Lock()
 
     async def send(self, message):
-        async with self.lock:
-            batch = payload.QConnectBatch(messagesTime=self.codec._now_ms(),
-                                          messagesId=self.codec._next_batch_id())
-            batch.messages.append(message)
-            await self.ws.send(self.codec.encode_payload(batch.SerializeToString()))
-
-    async def join(self, jwt, device=False, session_uuid=None, minimal_device=False, shared_info=None):
-        if shared_info is not None and (not device or minimal_device or session_uuid is not None
-                                       or shared_info.deviceUuid != self.codec.device_uuid):
-            raise ValueError("Shared device info must match the controller framing UUID")
-        if minimal_device and (not device or session_uuid is not None):
-            raise ValueError("Minimal device join requires device info and account subscription")
-        if session_uuid is not None:
-            if not isinstance(session_uuid, bytes) or len(session_uuid) != 16:
-                raise ValueError("Session UUID must be 16 bytes")
-            if device:
-                raise ValueError("Explicit hidden join must omit device information")
-        self.expected_session_uuid = session_uuid
-        self.experimental_join = session_uuid is not None or minimal_device or shared_info is not None
-        await self.ws.send(self.codec.encode_authenticate(jwt))
-        if session_uuid is not None:
-            # Explicit session join: listen on the same session channel as
-            # the renderer, but keep the independent controller identity.
-            await self.ws.send(self.codec.encode_subscribe(session_uuid))
-        else:
-            # The known-working advertised controller uses account subscription.
-            sub = envelope.Subscribe(msgId=self.codec._next_msg_id(),
-                                     msgDate=self.codec._now_ms(), proto=1)
-            await self.ws.send(self.codec._pack_frame(MessageType.SUBSCRIBE, sub.SerializeToString()))
-        msg = payload.QConnectMessage(messageType=61)
-        msg.ctrlSrvrJoinSession.SetInParent()
-        if session_uuid is not None:
-            msg.ctrlSrvrJoinSession.sessionUuid = session_uuid
-        if shared_info is not None:
-            msg.ctrlSrvrJoinSession.deviceInfo.CopyFrom(shared_info)
-        elif device:
-            info = msg.ctrlSrvrJoinSession.deviceInfo
-            info.deviceUuid = self.codec.device_uuid
-            info.friendlyName = self.device_name
-            if not minimal_device:
-                info.type = common.DEVICE_TYPE_LAPTOP
-                info.brand = "Loudness"
-                info.model = "Probe"
-                info.capabilities.minAudioQuality = 1
-                info.capabilities.maxAudioQuality = 4
-        await self.send(msg)
-        if session_uuid is not None:
-            print("Hidden controller: subscribed to renderer session channel; explicit join sent.")
-        if shared_info is not None:
-            print("Shared identity experiment: controller join sent using renderer device information.")
-        if minimal_device:
-            print("Minimal controller: UUID and name only; no device type or audio capabilities sent.")
-        print("Controller join sent. Waiting for Qobuz session state…")
+        raise NotImplementedError("Controller requires a session transport")
 
     async def refresh(self):
         self.version = None
@@ -194,8 +76,8 @@ class Controller:
                     hints.append(label)
             suffix = f" · categories: {', '.join(hints)}" if hints else ""
             print(f"Qobuz protocol error: code={code}{suffix}")
-            if self.experimental_join and not self.joined.is_set():
-                raise ControllerJoinRejected("Qobuz rejected the experimental join")
+            if not self.joined.is_set():
+                raise ControllerJoinRejected("Qobuz rejected the controller join")
         elif kind in (81, 86):
             # The pinned schema calls tag 2 sessionId. Newer clients interpret
             # it as the active renderer ID. Never use tag 4 as a track index.
@@ -205,7 +87,7 @@ class Controller:
                         not session.HasField("sessionUuid")
                         or session.sessionUuid != self.expected_session_uuid):
                     # A mismatched or unconfirmed account session must not
-                    # be refreshed or used for transport in hidden mode.
+                    # be refreshed or used for transport.
                     raise ControllerSessionMismatch("Server did not confirm requested session")
                 self.session = session
                 rid = self.session.sessionId if self.session.HasField("sessionId") else -1
@@ -261,31 +143,6 @@ class Controller:
             print("Queue changed, requesting snapshot.", kind)
             self.current = None
             await self.refresh()
-        elif kind in (41, 43):
-            print("Unexpected renderer command ignored.", kind)
-
-    async def receive(self):
-        async for data in self.ws:
-            for frame in frames(self.codec, data):
-                if self.experimental_join and not self.joined.is_set():
-                    self.received_envelopes[frame.msg_type.name] += 1
-                if frame.msg_type in (MessageType.ERROR, MessageType.DISCONNECT):
-                    print("Qobuz", frame.msg_type.name, "during controller session.")
-                    return
-                if frame.msg_type == MessageType.PAYLOAD:
-                    batch = self.codec.decode_qconnect_batch(frame.payload)
-                    if batch:
-                        for msg in batch.messages:
-                            if self.experimental_join and not self.joined.is_set():
-                                self.received_messages[msg.messageType] += 1
-                            await self.handle(msg)
-        print("Socket closed.")
-
-    def join_diagnostics(self):
-        envelopes = ", ".join(f"{kind}={count}" for kind, count in sorted(self.received_envelopes.items()))
-        messages = ", ".join(f"{kind}={count}" for kind, count in sorted(self.received_messages.items()))
-        return f"envelopes: {envelopes or 'none'}; message types: {messages or 'none'}"
-
     async def command(self, line, api):
         if line == "queue":
             return self.show()
@@ -309,18 +166,9 @@ class Controller:
                     print(f"No title returned for track {track}.")
             print(f"Resolved {sum(t in self.names for t in tracks)}/{len(tracks)} titles.")
             return self.show()
-        try:
-            action = Action(line)
-        except ValueError:
-            print("Commands: queue, titles, refresh, quit." + (
-                " Also play, pause, next, prev." if self.control else " Transport disabled."))
-            return
-        result = await self.transport(action)
-        print(result.message)
+        print("Qobuz diagnostics: queue, titles, refresh.")
 
     async def transport(self, action: Action, position_ms=None):
-        if not self.control:
-            return CommandResult(False, "Transport disabled.")
         if self.active is None or not self.joined.is_set():
             return CommandResult(False, "No active renderer.")
         msg = payload.QConnectMessage(messageType=62)
@@ -348,87 +196,3 @@ class Controller:
             state.currentQueueItem.queueVersion.CopyFrom(self.version)
         await self.send(msg)
         return CommandResult(True, f"Requested {action.value} · waiting for server state")
-
-
-async def read_commands(command):
-    reader = asyncio.StreamReader()
-    transport, _ = await asyncio.get_running_loop().connect_read_pipe(
-        lambda: asyncio.StreamReaderProtocol(reader), sys.stdin)
-    try:
-        while line := await reader.readline():
-            cmd = line.decode().strip().lower()
-            if cmd == "quit":
-                return True
-            await command(cmd)
-        return False
-    finally:
-        transport.close()
-
-
-async def console(controller, api):
-    return await read_commands(lambda cmd: controller.command(cmd, api))
-
-
-async def signed_in_client(creds):
-    # Match the renderer. In proxy 1.9.0 __aenter__ freezes HTTP headers
-    # before login. Per-request sessions include the current user token.
-    api = QobuzAPIClient(OAUTH_APP_ID, OAUTH_APP_SECRET)
-    if not await api.login_with_token(creds["user_id"], creds["user_auth_token"]):
-        raise SystemExit("Cached login rejected. Sign into Loudness again.")
-    return api
-
-
-async def run(args):
-    info = renderer_device_info(args.renderer_config) if args.renderer_identity else None
-    name = load_controller_name(args.controller_config)
-    if info is not None:
-        print("EXPERIMENT: using the renderer UUID on a separate controller connection. "
-              "Stop if renderer playback or selection changes.")
-    creds = load_user_token()
-    if not creds:
-        raise SystemExit("No cached login. Sign into Loudness with sh play.sh first.")
-    api = await signed_in_client(creds)
-    token = await api.get_ws_token()
-    if not token:
-        raise SystemExit("Could not mint a controller WebSocket token.")
-    async with websockets.connect(token.endpoint, origin="https://play.qobuz.com",
-                                  subprotocols=["qws"], ping_interval=25) as ws:
-        controller = Controller(ws, args.control, device_uuid=info.deviceUuid if info else None,
-                                device_name=name)
-        await controller.join(token.jwt, args.device_info or info is not None, shared_info=info)
-        tasks = [asyncio.create_task(controller.receive()),
-                 asyncio.create_task(controller.joined.wait())]
-        try:
-            done, _ = await asyncio.wait(tasks, timeout=15, return_when=asyncio.FIRST_COMPLETED)
-            if not done:
-                raise SystemExit("No session after 15s. Try sh controller.sh --device-info.")
-            if tasks[0] in done:
-                tasks[0].result()
-                raise SystemExit("Join ended early. Try sh controller.sh --device-info.")
-            print("Transport enabled for the active Qobuz output." if args.control else "Read only.")
-            await controller.command("help", api)
-            tasks[1] = asyncio.create_task(console(controller, api))
-            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-            for task in done:
-                task.result()
-        finally:
-            for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--control", action="store_true", help="Enable explicit transport commands")
-    parser.add_argument("--device-info", action="store_true", help="Advertise a separate device on join")
-    parser.add_argument("--controller-config", type=Path, default=Path(".probe/controller.yaml"))
-    parser.add_argument("--renderer-config", type=Path, default=Path(".probe/alsa.yaml"))
-    parser.add_argument("--renderer-identity", action="store_true",
-                        help="Experimental: use the standalone renderer UUID and device information")
-    # Upstream errors may contain response bodies. Only print safe diagnostics.
-    logging.disable(logging.CRITICAL)
-    try:
-        asyncio.run(run(parser.parse_args()))
-    except KeyboardInterrupt:
-        pass
-    except Exception as exc:
-        raise SystemExit(f"Controller stopped ({type(exc).__name__}). Restart to reconnect.") from None

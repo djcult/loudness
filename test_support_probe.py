@@ -1,16 +1,12 @@
-"""Display Qobuz Connect handoffs without opening the URL or an audio device."""
+"""Test-only fake renderer for upstream handoff regression tests."""
 
-import argparse
-import asyncio
 import logging
 import sys
-from pathlib import Path
 
-from qobuz_proxy import QobuzProxy, load_config
-from qobuz_proxy.cli import setup_logging
+from qobuz_proxy import QobuzProxy
 from qobuz_proxy.backends import BackendRegistry, PlaybackState
 
-from transport import Item, SilentTransport, url_info
+from test_support_transport import Item, SilentTransport, url_info
 
 COMMANDS = "status refresh release next nearend end buffer error".split()
 HELP = "Commands: " + ", ".join(COMMANDS) + ". Ctrl+C exits."
@@ -104,42 +100,3 @@ class ProbeAdapter:
                 display_url(url)
             else:
                 print("No URL returned.")
-
-
-async def console(adapter: ProbeAdapter) -> None:
-    # A terminal reader can be cancelled on shutdown without blocking on input().
-    loop = asyncio.get_running_loop()
-    lines = asyncio.StreamReader()
-    transport, _ = await loop.connect_read_pipe(
-        lambda: asyncio.StreamReaderProtocol(lines), sys.stdin
-    )
-    try:
-        print(HELP)
-        while line := await lines.readline():
-            try:
-                await asyncio.wait_for(adapter.command(line.decode(errors="replace")), timeout=15)
-            except Exception as exc:
-                print(f"Command failed ({type(exc).__name__}).")
-    finally:
-        transport.close()
-
-
-async def run(config_path: Path) -> None:
-    register()
-    config = load_config(config_path)
-    setup_logging(config.logging.level)
-    app = QobuzProxy(config)
-    adapter = ProbeAdapter(app)
-    terminal = asyncio.create_task(console(adapter)) if sys.stdin.isatty() else None
-    try:
-        await app.run()
-    finally:
-        if terminal:
-            terminal.cancel()
-            await asyncio.gather(terminal, return_exceptions=True)
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", type=Path, required=True)
-    asyncio.run(run(parser.parse_args().config))

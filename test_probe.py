@@ -10,12 +10,12 @@ from qobuz_proxy.playback.player import QobuzPlayer
 from qobuz_proxy.playback.queue import QobuzQueue
 from qobuz_proxy.speaker import Speaker
 
-from probe import ProbeAdapter, UrlProbe, register
+from test_support_probe import ProbeAdapter, UrlProbe, register
 
 
 class ProbeTest(unittest.IsolatedAsyncioTestCase):
     async def test_handoff(self):
-        config = load_config(Path(__file__).with_name("probe.example.yaml"))
+        config = load_config(Path(__file__).with_name("test_support_probe.yaml"))
         speaker = Speaker(config.speakers[0], Mock(), "test")
         with patch.dict(BackendRegistry._backends):
             register()
@@ -47,7 +47,7 @@ class ProbeTest(unittest.IsolatedAsyncioTestCase):
         from qobuz_proxy.playback.command_handler import MSG_TYPE_SET_ACTIVE, MSG_TYPE_SET_STATE
         from qobuz_proxy.proto import payload
 
-        config = load_config(Path(__file__).with_name("probe.example.yaml"))
+        config = load_config(Path(__file__).with_name("test_support_probe.yaml"))
         app = QobuzProxy(config)
         adapter = ProbeAdapter(app)
         speaker = Speaker(config.speakers[0], Mock(), "test")
@@ -77,7 +77,7 @@ class ProbeTest(unittest.IsolatedAsyncioTestCase):
                 note_playing=AsyncMock(), note_stopped=AsyncMock()
             )),
             redirect_stdout(io.StringIO()) as output,
-            patch("probe.display_url") as show,
+            patch("test_support_probe.display_url") as show,
         ):
             register()
             await adapter.command("status")

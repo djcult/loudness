@@ -16,12 +16,8 @@ dsp="$QOBUZPROXY_DATA_DIR/dsp.yaml"
 if [ ! -e "$dsp" ]; then
     cp dsp.example.yaml "$dsp"
 fi
-controller="$QOBUZPROXY_DATA_DIR/controller.yaml"
-if [ ! -e "$controller" ]; then
-    cp controller.example.yaml "$controller"
-fi
 # Preserve the existing positional hw: device shorthand, then forward flags.
 case "${1-}" in
     hw:*) device=$1; shift; set -- --device "$device" "$@" ;;
 esac
-exec uv run python main.py --config "$config" --radio "$radio" --dsp "$dsp" --controller-config "$controller" --decoder "${LOUDNESS_DECODER:-pyav}" "$@"
+exec uv run python main.py --config "$config" --radio "$radio" --dsp "$dsp" --decoder "${LOUDNESS_DECODER:-pyav}" "$@"

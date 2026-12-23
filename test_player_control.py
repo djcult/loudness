@@ -32,7 +32,7 @@ class PlayerControlTest(unittest.IsolatedAsyncioTestCase):
         }, self.backend.stop, lambda: self.session)
         self.backend.allowed = self.manager.qobuz_allowed
         self.manager.radio_player = Mock(play=stream, audio_format=PcmFormat(48000, 2, 32))
-        self.mirror = SimpleNamespace(version=object(), active=7, current=22,
+        self.mirror = SimpleNamespace(version=object(), active=7, current=22, transport_available=True,
                                       rows=[(22, 100), (11, 100), (33, 300)],
                                       tracks={100: Track("100", "Song", "Artist")})
         self.service = Mock(transport=AsyncMock(return_value=CommandResult(True)),

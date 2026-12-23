@@ -23,8 +23,8 @@ class QobuzMediaSource:
         queue_known = controller is not None and controller.version is not None
         queue = tuple(QueueItem(str(item), controller.tracks.get(track_id, Track(str(track_id))))
                       for item, track_id in controller.rows) if queue_known else ()
-        # The account queue is available independently of local audio ownership.
-        available = (controller is not None and controller.active is not None
+        # The shared-session queue can be available independently of local audio ownership.
+        available = (controller is not None and controller.transport_available
                      and self.manager.renderer_session() is not None)
         current = (str(controller.current) if available and queue_known
                    and any(item.id == str(controller.current) for item in queue) else None)
@@ -177,7 +177,7 @@ class PlayerController:
     async def qobuz_diagnostic(self, command):
         # Source-specific maintenance is deliberately separate from the
         # common transport interface. Never route play/seek via diagnostics.
-        if command not in ("titles", "refresh", "reconnect", "session-check"):
+        if command not in ("titles", "refresh", "session-check"):
             return CommandResult(False, "Unknown Qobuz diagnostic.")
         await self._qobuz.diagnostic(command)
         self._publish()

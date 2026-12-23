@@ -1,5 +1,8 @@
 """Terminal endpoint for the internal player controller."""
 
+import asyncio
+import sys
+
 from control_model import Action
 
 
@@ -35,7 +38,7 @@ class Console:
             show_queue(state.active if line == "queue" else
                        self.player.source_state("radio" if line == "radio" else "qobuz"))
             return
-        if line in ("titles", "refresh", "reconnect", "session-check"):
+        if line in ("titles", "refresh", "session-check"):
             await self.player.qobuz_diagnostic(line)
             return
         if line == "dsp":
@@ -65,8 +68,23 @@ class Console:
             try:
                 action = Action(line)
             except ValueError:
-                print("Commands: state, source, qobuz, radio, queue, play, pause, next, prev, seek <ms>, dsp, titles, refresh, reconnect, session-check, quit.")
+                print("Commands: state, source, qobuz, radio, queue, play, pause, next, prev, seek <ms>, dsp, titles, refresh, session-check, quit.")
                 return
             result = await self.player.execute(action)
         if result.message:
             print(result.message)
+
+
+async def read_commands(command):
+    reader = asyncio.StreamReader()
+    transport, _ = await asyncio.get_running_loop().connect_read_pipe(
+        lambda: asyncio.StreamReaderProtocol(reader), sys.stdin)
+    try:
+        while line := await reader.readline():
+            cmd = line.decode().strip().lower()
+            if cmd == "quit":
+                return True
+            await command(cmd)
+        return False
+    finally:
+        transport.close()

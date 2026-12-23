@@ -31,13 +31,13 @@ for name in ('qobuz_proxy', 'qobuz_proxy.playback.player', 'loudness', 'audio.pl
         root = Path(__file__).parent
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)
-            for name in ("mvp.sh", "play.sh", "alsa.example.yaml", "radio.example.yaml", "dsp.example.yaml", "controller.example.yaml"):
+            for name in ("mvp.sh", "alsa.example.yaml", "radio.example.yaml", "dsp.example.yaml"):
                 shutil.copy(root / name, path / name)
             fake_uv = path / "uv"
             fake_uv.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
             fake_uv.chmod(0o755)
             env = dict(os.environ, PATH=f"{path}:{os.environ['PATH']}")
-            for script in ("mvp.sh", "play.sh"):
+            for script in ("mvp.sh",):
                 for args in (["--quiet-qobuz"], ["hw:USB,0", "--quiet-qobuz"],
                              ["--quiet-qobuz", "--device", "hw:USB,0"]):
                     output = subprocess.check_output(["sh", str(path / script), *args],

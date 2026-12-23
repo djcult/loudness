@@ -1,6 +1,5 @@
 """Qobuz Connect source for the Loudness ALSA experiment."""
 
-import argparse
 import asyncio
 import logging
 import shutil
@@ -322,31 +321,3 @@ def create_app(config_path: Path, device: str | None, decoder: str, quiet_qobuz=
     app = QobuzProxy(config)
     log.info("Decoder: %s", decoder)
     return app
-
-
-async def run(config_path: Path, device: str | None, decoder: str, quiet_qobuz=False):
-    app = create_app(config_path, device, decoder, quiet_qobuz)
-    with loudness_factory(app, device, decoder):
-        await app.run()
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", type=Path, required=True)
-    parser.add_argument("--device", help="Override the configured hw: output for this run")
-    parser.add_argument("--decoder", choices=("pyav", "flac"), default="pyav")
-    parser.add_argument("--quiet-qobuz", action="store_true", help="Hide qobuz-proxy debug and info logs")
-    parser.add_argument("--dual-role", choices=("batch", "after"),
-                        help="Experiment: one WebSocket with both renderer and controller roles")
-    parser.add_argument("--dual-role-control", action="store_true",
-                        help="Enable transport commands in the dual-role experiment")
-    args = parser.parse_args()
-    if args.dual_role_control and not args.dual_role:
-        parser.error("--dual-role-control requires --dual-role")
-    if args.dual_role:
-        # The integrated MVP never imports or installs this experiment.
-        from dual_role import run as experiment
-        asyncio.run(experiment(args.config, args.device, args.decoder, args.quiet_qobuz,
-                               args.dual_role, args.dual_role_control))
-    else:
-        asyncio.run(run(args.config, args.device, args.decoder, args.quiet_qobuz))
