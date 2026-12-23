@@ -11,6 +11,7 @@ from qobuz_proxy.auth import QobuzAPIClient, load_user_token
 from qobuz_proxy.auth.oauth import OAUTH_APP_ID, OAUTH_APP_SECRET
 from qobuz_proxy.connect.protocol import MessageType, ProtocolCodec
 from qobuz_proxy.proto import common, envelope, payload
+from control_model import Action, CommandResult, Track
 
 
 def frames(codec, data):
@@ -38,6 +39,7 @@ class Controller:
         self.active = self.current = self.version = self.playing = None
         self.rows = []
         self.names = {}
+        self.tracks = {}
         self.joined = asyncio.Event()
         self.lock = asyncio.Lock()
 
@@ -109,7 +111,7 @@ class Controller:
             add = msg.srvrCtrlAddRenderer
             print("Renderer", add.rendererId, clean(add.renderer.friendlyName))
         elif kind == 85 and msg.srvrCtrlRemoveRenderer.rendererId == self.active:
-            self.active = self.current = None
+            self.active = self.current = self.playing = None
             print("Active renderer left.")
         elif kind == 82:
             report = msg.srvrCtrlRendererStateUpdated
@@ -182,35 +184,50 @@ class Controller:
                 artist = clean(data.get("artist") or "").strip()
                 if title:
                     self.names[track] = f"{artist} — {title}" if artist else title
+                    self.tracks[track] = Track(str(track), title, artist)
                 else:
                     print(f"No title returned for track {track}.")
             print(f"Resolved {sum(t in self.names for t in tracks)}/{len(tracks)} titles.")
             return self.show()
-        if not self.control or line not in ("play", "pause", "next", "prev"):
+        try:
+            action = Action(line)
+        except ValueError:
             print("Commands: queue, titles, refresh, quit." + (
                 " Also play, pause, next, prev." if self.control else " Transport disabled."))
             return
+        result = await self.transport(action)
+        print(result.message)
+
+    async def transport(self, action: Action, position_ms=None):
+        if not self.control:
+            return CommandResult(False, "Transport disabled.")
         if self.active is None or not self.joined.is_set():
-            print("No active renderer.")
-            return
+            return CommandResult(False, "No active renderer.")
         msg = payload.QConnectMessage(messageType=62)
         state = msg.ctrlSrvrSetPlayerState
-        state.playingState = (common.PLAYING_STATE_PAUSED if line == "pause"
-                              else common.PLAYING_STATE_PLAYING)
-        if line in ("next", "prev"):
+        if action is Action.SEEK:
+            if (self.current is None or self.playing not in
+                    (common.PLAYING_STATE_PLAYING, common.PLAYING_STATE_PAUSED)):
+                return CommandResult(False, "No confirmed playing or paused track.")
+            if not isinstance(position_ms, int) or not 0 <= position_ms < 2**31:
+                return CommandResult(False, "Invalid seek position in milliseconds.")
+            # Do not force PLAYING when seeking a paused track.
+            state.currentPosition = position_ms
+        else:
+            state.playingState = (common.PLAYING_STATE_PAUSED if action is Action.PAUSE
+                                  else common.PLAYING_STATE_PLAYING)
+        if action in (Action.NEXT, Action.PREVIOUS):
             ids = [item for item, _ in self.rows]
             if self.version is None or self.current not in ids or len(set(ids)) != len(ids):
-                print("No confirmed queue position. Try refresh.")
-                return
-            target = ids.index(self.current) + (1 if line == "next" else -1)
+                return CommandResult(False, "No confirmed queue position. Try refresh.")
+            target = ids.index(self.current) + (1 if action is Action.NEXT else -1)
             if not 0 <= target < len(ids):
-                print("Queue boundary reached.")
-                return
+                return CommandResult(False, "Queue boundary reached.")
             state.currentPosition = 0
             state.currentQueueItem.id = ids[target]
             state.currentQueueItem.queueVersion.CopyFrom(self.version)
         await self.send(msg)
-        print("Requested", line, "· waiting for server state")
+        return CommandResult(True, f"Requested {action.value} · waiting for server state")
 
 
 async def read_commands(command):

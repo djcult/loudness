@@ -8,7 +8,8 @@ optional DSP and flexible control surfaces.
 **Development status:** working multi-source MVP. Qobuz playback, the independent
 controller, gapless playback and radio switching have been tried on the Pi.
 The console is the current control endpoint. Local music playback, Stream Deck,
-infrared control and a new unified playback-state API are future work.
+infrared control and external controller APIs are future work. An internal
+unified player control/state interface is implemented.
 
 ## Architecture
 
@@ -18,12 +19,14 @@ owns its local audio output. Radio currently uses a local list of station preset
 
 ```mermaid
 flowchart TD
-    UI["Console (implemented)"] --> O["Loudness orchestration"]
-    O --> C["Qobuz controller"]
+    UI["Console (implemented)"] --> O["PlayerController"]
+    O --> QA["QobuzMediaSource"]
+    QA --> C["Qobuz controller"]
     C <-->|"Controller WebSocket"| Cloud["Qobuz Connect"]
     Cloud <-->|"Renderer WebSocket"| R["qobuz-proxy renderer"]
     R --> Q["Qobuz source adapter"]
-    O --> Radio["Radio presets"]
+    O --> Radio["RadioMediaSource"]
+    O --> S["Source manager"]
     Q --> S["Source manager"]
     Radio --> S
     S --> P["AudioPlayer"]
@@ -122,6 +125,7 @@ diagnostic option. PyAV is the default, and radio always uses PyAV.
 | [002](docs/adr-002.md) | Hybrid queue ownership and independent renderer/controller | Implemented |
 | [003](docs/adr-003.md) | Source ownership and exclusive audio output | Implemented; ongoing takeover testing |
 | [004](docs/adr-004.md) | Optional shared DSP profiles | Implemented; automated validation complete |
+| [005](docs/adr-005.md) | Unified in-process player control and state | Implemented; live validation pending |
 
 ## Implementation and roadmap
 
@@ -134,13 +138,14 @@ diagnostic option. PyAV is the default, and radio always uses PyAV.
 | Radio | Six configurable presets; selectable live source. Manual switching and initial automatic takeover tested. |
 | DSP | Native-rate shelf and peak filters, profile selection, preamp and live fades. Automated frequency-response and PCM tests passed; confirm Pi performance and listening behaviour. |
 | Local files | PyAV file decoding and seeking tested. A browsable local source, its own queue and controller are still to be implemented. |
-| Unified state and events | Planned. Consolidate active source, metadata, playback status, position, queue, audio format and DSP state. |
+| Unified state and events | Internal Python facade, source adapters, capability-aware commands, immutable snapshots and latest-state subscriptions implemented. |
 | Control endpoints | Console implemented. Stream Deck, IR receiver and web/API endpoints planned. |
 | Audio observers | Planned. Add non-blocking PCM observation for spectrum visualisation, without degrading the playback path. |
 | Deployment | Experimental branch and launchers. Service configuration, packaging, long-running resilience and observability remain. |
 
-The next architectural step is the unified playback-state and command boundary.
-It will allow hardware and UI endpoints to work consistently across sources.
+The internal control boundary allows hardware and UI endpoints to work
+consistently across sources. Next, add non-blocking PCM observation for spectrum
+analysis and decide how external endpoints connect to the facade.
 Separate the Audiolab's external volume control from the digital audio path.
 The IR receiver and transmitter can share hardware while fulfilling different
 input and output roles.
@@ -214,12 +219,15 @@ without unrelated production Qobuz configuration overrides.
 | Command | Action |
 | --- | --- |
 | `source` | Show selected source |
+| `state` | Show playback state, position, decoded PCM format and capabilities |
 | `radio` | List presets |
 | `radio lounge` | Switch to a radio preset |
 | `qobuz` | Stop radio and re-enable Qobuz playback |
 | `play` / `pause` | Play/pause the active source (radio pause stops the stream; play reopens it) |
 | `next` / `prev` | Navigate the Qobuz queue or cycle radio presets |
-| `queue` | Display the mirrored Qobuz queue in server play order |
+| `queue` | Display the active source queue (Qobuz tracks or radio presets) |
+| `qobuz queue` | Inspect account queue even when radio is selected |
+| `seek <ms>` | Request a Qobuz seek in milliseconds; radio rejects seeking. Live Connect seek validation pending. |
 | `titles` | Resolve titles and artists for the first 30 queue rows; retry missing titles by repeating |
 | `refresh` | Request fresh Qobuz queue and renderer state |
 | `reconnect` | Close and recreate only the controller connection |
@@ -228,8 +236,10 @@ without unrelated production Qobuz configuration overrides.
 | `dsp <profile>` | Select and enable a named DSP profile |
 | `quit` | Shut down both controller and renderer and release audio |
 
-Qobuz transport commands target the account's active renderer. Confirm
-Loudness ALSA is selected in the Qobuz app before sending them.
+Qobuz transport commands target the account's active renderer. The integrated
+facade requires a locally active Loudness renderer before sending them.
+Confirm Loudness ALSA is selected in the Qobuz app; selection changes are
+asynchronous.
 
 ### Radio and source switching
 
@@ -316,6 +326,8 @@ request one fresh signed URL.
 | [`qobuz.py`](qobuz.py) | Upstream renderer integration, Qobuz source, runtime adapters |
 | [`controller.py`](controller.py) | Independent Qobuz Connect controller and queue mirror |
 | [`sources.py`](sources.py) | Active source management and radio presets |
+| [`control_model.py`](control_model.py), [`player_control.py`](player_control.py) | Source contracts, adapters, state, commands and subscriptions |
+| [`console.py`](console.py) | Terminal endpoint using the common player interface |
 | [`audio/player.py`](audio/player.py) | Resource playback, timing, cancellation and gapless preparation |
 | [`audio/pyav_decoder.py`](audio/pyav_decoder.py) | PyAV resource decoding and sample extraction |
 | [`audio/pcm.py`](audio/pcm.py) | Native ALSA output and format handling |
@@ -331,7 +343,7 @@ To compare the reference FLAC decoder, use `LOUDNESS_DECODER=flac sh play.sh`.
 ## Validation and known limitations
 
 Run `uv run python -m unittest -v`. As of the current DSP MVP, the suite
-has 47 tests covering the upstream handoff, controller protocol, reconnect,
+has 51 tests covering the upstream handoff, controller protocol, reconnect,
 queue updates, source takeover, radio codecs, decoder/ALSA sample integrity,
 seeking, gapless joins, fixed volume and DSP responses and bypass. Tests
 use simulated servers and a private virtual ALSA file output; no Qobuz account

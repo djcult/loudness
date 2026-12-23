@@ -11,6 +11,7 @@ from qobuz_proxy.connect.protocol import ProtocolCodec
 from qobuz_proxy.proto import common, payload
 
 from controller import Controller, QobuzAPIClient, frames, signed_in_client
+from control_model import Action
 
 
 def message(kind):
@@ -105,6 +106,17 @@ class ControllerTest(unittest.IsolatedAsyncioTestCase):
         await self.c.handle(message(95))
         await self.c.command("next", None)
         self.assertEqual([m.messageType for m in self.sent()], [61, 76, 77, 62, 62, 62, 76, 77])
+
+    async def test_seek_preserves_play_pause_state(self):
+        for msg in (session(), snapshot(), report(22)):
+            await self.c.handle(msg)
+        result = await self.c.transport(Action.SEEK, 2500)
+        self.assertTrue(result.accepted)
+        request = self.sent()[-1].ctrlSrvrSetPlayerState
+        self.assertEqual(request.currentPosition, 2500)
+        self.assertFalse(request.HasField("playingState"))
+        self.assertFalse(request.HasField("currentQueueItem"))
+        self.assertFalse((await self.c.transport(Action.SEEK, -1)).accepted)
 
     async def test_unknown_position_or_bad_shuffle(self):
         for msg in (session(), snapshot(), report(1)):

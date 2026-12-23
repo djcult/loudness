@@ -35,6 +35,7 @@ class AudioPlayer:
         self.decoder = decoder
         self.pcm = pcm
         self.position_ms = 0
+        self.audio_format: PcmFormat | None = None
         self._next = None
         self._warming = None
         self._prepared = None
@@ -95,6 +96,7 @@ class AudioPlayer:
         if offset_ms and not resource.seekable:
             raise DecoderError("Resource does not support seeking")
         self.position_ms = offset_ms
+        self.audio_format = None
         rate = frames = 0
         complete = False
         started = False
@@ -104,6 +106,7 @@ class AudioPlayer:
             nonlocal rate
             rate = fmt.sample_rate
             await _call(self.pcm.open, fmt)
+            self.audio_format = fmt
             log.info("%s PCM: %d Hz, %d-bit container, %d channels",
                      self.decoder, rate, fmt.bits_per_sample, fmt.channels)
 

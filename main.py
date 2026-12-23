@@ -15,6 +15,9 @@ from qobuz import QobuzSource, create_app, loudness_factory
 from audio.pcm import AlsaPcm
 from audio.dsp import DspOutput, load_dsp
 from sources import SourceManager, load_stations
+from control_model import CommandResult
+from player_control import PlayerController, QobuzMediaSource
+from console import Console
 
 
 def authenticated_client(app):
@@ -103,6 +106,20 @@ class ControllerService:
                 attempt.cancel()
                 await asyncio.gather(attempt, return_exceptions=True)
 
+    def get_controller(self):
+        if self.connection and self.connection[0] is authenticated_client(self.app):
+            return self.connection[1]
+        return None
+
+    async def transport(self, action, position_ms=None):
+        controller = self.get_controller()
+        if controller is None:
+            return CommandResult(False, "Controller unavailable. Playback can still be controlled from the Qobuz app.")
+        try:
+            return await controller.transport(action, position_ms)
+        except Exception as exc:
+            return CommandResult(False, f"Controller command failed ({type(exc).__name__}).")
+
     async def command(self, line):
         if not self.connection or self.connection[0] is not authenticated_client(self.app):
             print("Controller unavailable. Playback can still be controlled from the Qobuz app.")
@@ -117,13 +134,16 @@ class ControllerService:
             print(f"Controller command failed ({type(exc).__name__}). Try again when connected.")
 
 
-async def orchestrate(app, service, interactive=True, sources=None):
+async def orchestrate(app, service, interactive=True, sources=None, player=None):
     renderer = asyncio.create_task(app.run())
     worker = asyncio.create_task(service.run())
+    endpoint = Console(player) if player else None
+    observer = asyncio.create_task(player.observe()) if player else None
+
     async def command(line):
         try:
-            if sources:
-                await sources.command(line, service.command)
+            if endpoint:
+                await endpoint.command(line)
             else:
                 await service.command(line)
         except Exception as exc:
@@ -143,6 +163,9 @@ async def orchestrate(app, service, interactive=True, sources=None):
     finally:
         worker.cancel()
         tasks = [worker]
+        if observer:
+            observer.cancel()
+            tasks.append(observer)
         if console:
             console.cancel()
             tasks.append(console)
@@ -184,10 +207,15 @@ async def run(args):
         return None
 
     sources = SourceManager(pcm, load_stations(args.radio), stop_qobuz, renderer_session, dsp)
-    print("Sources: qobuz, radio <preset>, radio (list presets), source (current source).")
+    def backend():
+        return next((speaker._backend for speaker in app._speakers
+                     if isinstance(speaker._backend, QobuzSource)), None)
+
+    player = PlayerController(sources, QobuzMediaSource(sources, service, backend))
+    print("Sources: qobuz, radio <preset>, radio (list presets), source (current source), state.")
     dsp.command("dsp")
     with loudness_factory(app, args.device, args.decoder, sources):
-        await orchestrate(app, service, interactive=sys.stdin.isatty(), sources=sources)
+        await orchestrate(app, service, interactive=sys.stdin.isatty(), sources=sources, player=player)
 
 
 if __name__ == "__main__":

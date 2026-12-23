@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, Mock, patch
 from audio.dsp import Band, DspOutput, DspSettings, Profile, load_dsp
 from audio.pcm import AlsaError, PcmFormat
 from sources import SourceManager
+from player_control import PlayerController, QobuzMediaSource
 
 
 class DspTest(unittest.TestCase):
@@ -188,9 +189,11 @@ class DspRoutingTest(unittest.IsolatedAsyncioTestCase):
         settings = load_dsp(Path(__file__).with_name("dsp.example.yaml"))
         manager = SourceManager(Mock(), {}, AsyncMock(), dsp=settings)
         command = AsyncMock()
-        await manager.command("dsp on", command)
+        service = Mock(get_controller=Mock(return_value=None), transport=command)
+        player = PlayerController(manager, QobuzMediaSource(manager, service, lambda: None))
+        await player.set_dsp(enabled=True)
         self.assertEqual(settings.active, "loudness")
         manager.active = "radio"
-        await manager.command("dsp toggle", command)
+        await player.toggle_dsp()
         self.assertIsNone(settings.active)
         command.assert_not_awaited()

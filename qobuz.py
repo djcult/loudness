@@ -18,6 +18,7 @@ from qobuz_proxy.playback.command_handler import (
 from audio.decoder import UrlRejected
 from audio.pcm import AlsaPcm
 from audio.player import AudioPlayer, PlayableResource
+from control_model import Status, Track
 
 log = logging.getLogger("loudness")
 
@@ -34,6 +35,7 @@ class QobuzSource(AudioBackend):
         self._lock = asyncio.Lock()
         self._resource = None
         self._track_id = None
+        self._metadata = None
 
     @property
     def supports_gapless(self) -> bool:
@@ -53,6 +55,7 @@ class QobuzSource(AudioBackend):
         def transition():
             self._resource = resource
             self._track_id = metadata.track_id
+            self._metadata = metadata
             log.info("Gapless: switching to %s (item %s)", resource.title, queue_item_id)
             self._notify_next_track_started()
 
@@ -128,6 +131,7 @@ class QobuzSource(AudioBackend):
             await self._cancel()
             self.player.clear_next()
             self._track_id = metadata.track_id
+            self._metadata = metadata
             self._resource = self._resource_for(url, metadata)
             log.info("Qobuz: %s — %s (track %s)", metadata.artist, metadata.title, self._track_id)
             await self._start(0)
@@ -162,9 +166,19 @@ class QobuzSource(AudioBackend):
         async with self._lock:
             await self._cancel()
             self.player.clear_next()
-            self._resource = self._track_id = None
+            self._resource = self._track_id = self._metadata = None
             self.player.position_ms = 0
             self._notify_state_change(PlaybackState.STOPPED)
+
+    def local_state(self):
+        """Read renderer facts without installing or replacing upstream callbacks."""
+        status = Status(self._state.name.lower())
+        meta = self._metadata
+        track = (Track(str(meta.track_id), meta.title, meta.artist, meta.album,
+                       meta.artwork_url, meta.duration_ms or None, meta.sample_rate or None,
+                       meta.bit_depth or None) if meta else None)
+        fmt = self.player.audio_format if track and status in (Status.PLAYING, Status.PAUSED) else None
+        return status, track, self.player.position_ms if track else None, fmt
 
     async def get_position(self) -> int:
         return self.player.position_ms

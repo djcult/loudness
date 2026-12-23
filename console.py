@@ -1,0 +1,72 @@
+"""Terminal endpoint for the internal player controller."""
+
+from control_model import Action
+
+
+def show_queue(state):
+    if not state.queue_known:
+        print("Waiting for a queue snapshot.")
+        return
+    for row in state.queue:
+        marker = ">" if row.id == state.current_item_id else " "
+        track = row.track
+        print(f"{marker} {row.id}: {track.title or track.id}"
+              + (f" — {track.artist}" if track.artist else ""))
+
+
+class Console:
+    def __init__(self, player):
+        self.player = player
+
+    async def command(self, line):
+        state = self.player.get_state()
+        if line == "source":
+            print("Source:", state.active.source, state.active.current_item_id or "")
+            return
+        if line == "state":
+            current = state.active
+            print(f"{current.source}: {current.status.value}"
+                  + (f" · {current.track.title}" if current.track else ""))
+            print("Position:", current.position_ms, "ms · format:", current.audio_format)
+            print("Capabilities:", ", ".join(sorted(a.value for a in current.capabilities)),
+                  "· transport available:", current.transport_available)
+            return
+        if line in ("queue", "radio", "qobuz queue"):
+            show_queue(state.active if line == "queue" else
+                       self.player.source_state("radio" if line == "radio" else "qobuz"))
+            return
+        if line in ("titles", "refresh", "reconnect"):
+            await self.player.qobuz_diagnostic(line)
+            return
+        if line == "dsp":
+            print(f"DSP: {state.dsp_profile if state.dsp_enabled else 'off (bit-perfect bypass)'}"
+                  f" · profiles: {', '.join(state.dsp_profiles)}")
+            return
+        if line == "qobuz":
+            result = await self.player.select_source("qobuz")
+        elif line.startswith("radio "):
+            result = await self.player.select_source("radio", line.split(maxsplit=1)[1])
+        elif line.startswith("dsp "):
+            value = line.split(maxsplit=1)[1]
+            if value in ("on", "off"):
+                result = await self.player.set_dsp(enabled=value == "on")
+            elif value == "toggle":
+                result = await self.player.toggle_dsp()
+            else:
+                result = await self.player.set_dsp(profile=value)
+        elif line.startswith("seek "):
+            try:
+                position = int(line.split(maxsplit=1)[1])
+            except ValueError:
+                print("Use seek <milliseconds>.")
+                return
+            result = await self.player.seek(position)
+        else:
+            try:
+                action = Action(line)
+            except ValueError:
+                print("Commands: state, source, qobuz, radio, queue, play, pause, next, prev, seek <ms>, dsp, titles, refresh, reconnect, quit.")
+                return
+            result = await self.player.execute(action)
+        if result.message:
+            print(result.message)

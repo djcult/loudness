@@ -12,6 +12,8 @@ from qobuz_proxy.backends import BackendTrackMetadata, PlaybackState
 from audio.player import AudioPlayer, PlayableResource
 from qobuz import QobuzSource
 from sources import SourceManager, load_stations
+from control_model import Action, CommandResult
+from player_control import PlayerController, QobuzMediaSource
 
 
 class SourcesTest(unittest.IsolatedAsyncioTestCase):
@@ -40,11 +42,14 @@ class SourcesTest(unittest.IsolatedAsyncioTestCase):
         }, stop_qobuz)
         manager.radio_player = Mock(play=stream)
         qobuz.allowed = manager.qobuz_allowed
-        command = AsyncMock()
+        command = AsyncMock(return_value=CommandResult(True))
+        service = Mock(get_controller=Mock(return_value=None), transport=command)
+        manager.renderer_session = lambda: "session"
+        control = PlayerController(manager, QobuzMediaSource(manager, service, lambda: qobuz))
         try:
             await qobuz.play("url", BackendTrackMetadata("1", title="Q"))
             playing.clear()
-            await manager.command("radio a", command)
+            await control.select_source("radio", "a")
             await asyncio.wait_for(playing.wait(), 1)
             self.assertEqual(events, ["Q", "closed", "A"])
             self.assertEqual(await qobuz.get_state(), PlaybackState.STOPPED)
@@ -55,20 +60,20 @@ class SourcesTest(unittest.IsolatedAsyncioTestCase):
             await qobuz.stop()
             self.assertFalse(manager.radio_task.done())
             playing.clear()
-            await manager.command("next", command)
+            await control.next()
             await asyncio.wait_for(playing.wait(), 1)
             self.assertEqual(events[-2:], ["closed", "B"])
             command.assert_not_called()
-            await manager.command("pause", command)
+            await control.pause()
             self.assertIsNone(manager.radio_task)
             playing.clear()
-            await manager.command("play", command)
+            await control.play()
             await asyncio.wait_for(playing.wait(), 1)
-            await manager.command("qobuz", command)
+            await control.select_source("qobuz")
             self.assertTrue(manager.qobuz_allowed())
             self.assertEqual(events[-2:], ["B", "closed"])
-            await manager.command("next", command)
-            command.assert_awaited_once_with("next")
+            await control.next()
+            command.assert_awaited_once_with(Action.NEXT, None)
             await qobuz.play("url", BackendTrackMetadata("4", title="Q2"))
             self.assertEqual(events[-1], "Q2")
         finally:
