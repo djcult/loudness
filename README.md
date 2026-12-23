@@ -202,8 +202,10 @@ sh mvp.sh --quiet-qobuz --hidden-controller
 
 Select **Loudness ALSA** in the Qobuz app and start a track. The experimental
 controller waits for the local renderer to become active, then uses its own
-token and socket to request the renderer's session UUID in the controller
-join, omitting device information. It does not fall back to advertising a
+token and socket to subscribe to the renderer session channel and request the
+same UUID in the controller join, omitting device information. The first
+experiment (account-channel subscription with explicit join UUID) sent the join
+but timed out on the Pi. It does not fall back to advertising a
 device. The server must confirm the requested session UUID before the
 controller can be used. A deactivated renderer or changed session invalidates
 the experimental connection.
@@ -212,7 +214,9 @@ Check for the hidden-controller joined message, then try `queue`, `titles`,
 `pause`, `play`, `next` and `prev` and reorder tracks in the phone app.
 Check the device picker separately; the server may still register a device
 or keep an earlier device entry. This experiment is only wire/lifecycle tested;
-actual Qobuz service acceptance and visibility remain unverified. If it fails,
+actual Qobuz service acceptance and visibility remain unverified. On timeout
+the console prints only received envelope names and message type numbers
+(no payloads or tokens). If it fails,
 restart without `--hidden-controller` to restore the known working mode.
 
 ### Configuration

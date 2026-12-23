@@ -75,9 +75,13 @@ class ControllerService:
                 done, _ = await asyncio.wait((receiver, joined), timeout=15,
                                              return_when=asyncio.FIRST_COMPLETED)
                 if receiver in done:
+                    if self.hidden and not controller.joined.is_set():
+                        print("Hidden join ended:", controller.join_diagnostics())
                     await receiver
                     return
                 if joined not in done:
+                    if self.hidden:
+                        print("Hidden join timed out:", controller.join_diagnostics())
                     raise TimeoutError("Controller join timed out")
                 if self.hidden and active_renderer_uuid(self.app) != session_uuid:
                     return

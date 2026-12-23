@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+from collections import Counter
 import logging
 import sys
 import uuid
@@ -41,6 +42,8 @@ class Controller:
         self.codec = ProtocolCodec(device_uuid or uuid.uuid4().bytes)
         self.session = None
         self.expected_session_uuid = None
+        self.received_envelopes = Counter()
+        self.received_messages = Counter()
         self.active = self.current = self.version = self.playing = None
         self.rows = []
         self.names = {}
@@ -63,10 +66,15 @@ class Controller:
                 raise ValueError("Explicit hidden join must omit device information")
         self.expected_session_uuid = session_uuid
         await self.ws.send(self.codec.encode_authenticate(jwt))
-        # Account subscription, without the renderer's session channel.
-        sub = envelope.Subscribe(msgId=self.codec._next_msg_id(),
-                                 msgDate=self.codec._now_ms(), proto=1)
-        await self.ws.send(self.codec._pack_frame(MessageType.SUBSCRIBE, sub.SerializeToString()))
+        if session_uuid is not None:
+            # Explicit session join: listen on the same session channel as
+            # the renderer, but keep the independent controller identity.
+            await self.ws.send(self.codec.encode_subscribe(session_uuid))
+        else:
+            # The known-working advertised controller uses account subscription.
+            sub = envelope.Subscribe(msgId=self.codec._next_msg_id(),
+                                     msgDate=self.codec._now_ms(), proto=1)
+            await self.ws.send(self.codec._pack_frame(MessageType.SUBSCRIBE, sub.SerializeToString()))
         msg = payload.QConnectMessage(messageType=61)
         msg.ctrlSrvrJoinSession.SetInParent()
         if session_uuid is not None:
@@ -81,6 +89,8 @@ class Controller:
             info.capabilities.minAudioQuality = 1
             info.capabilities.maxAudioQuality = 4
         await self.send(msg)
+        if session_uuid is not None:
+            print("Hidden controller: subscribed to renderer session channel; explicit join sent.")
         print("Controller join sent. Waiting for Qobuz session state…")
 
     async def refresh(self):
@@ -176,6 +186,8 @@ class Controller:
     async def receive(self):
         async for data in self.ws:
             for frame in frames(self.codec, data):
+                if self.expected_session_uuid is not None and not self.joined.is_set():
+                    self.received_envelopes[frame.msg_type.name] += 1
                 if frame.msg_type in (MessageType.ERROR, MessageType.DISCONNECT):
                     print("Qobuz", frame.msg_type.name, "during controller session.")
                     return
@@ -183,8 +195,15 @@ class Controller:
                     batch = self.codec.decode_qconnect_batch(frame.payload)
                     if batch:
                         for msg in batch.messages:
+                            if self.expected_session_uuid is not None and not self.joined.is_set():
+                                self.received_messages[msg.messageType] += 1
                             await self.handle(msg)
         print("Socket closed.")
+
+    def join_diagnostics(self):
+        envelopes = ", ".join(f"{kind}={count}" for kind, count in sorted(self.received_envelopes.items()))
+        messages = ", ".join(f"{kind}={count}" for kind, count in sorted(self.received_messages.items()))
+        return f"envelopes: {envelopes or 'none'}; message types: {messages or 'none'}"
 
     async def command(self, line, api):
         if line == "queue":

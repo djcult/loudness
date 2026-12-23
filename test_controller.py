@@ -8,7 +8,7 @@ import websockets
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 from qobuz_proxy.connect.protocol import ProtocolCodec
-from qobuz_proxy.proto import common, payload
+from qobuz_proxy.proto import common, envelope, payload
 
 from controller import Controller, ControllerSessionMismatch, QobuzAPIClient, frames, signed_in_client
 from control_model import Action
@@ -94,6 +94,11 @@ class ControllerTest(unittest.IsolatedAsyncioTestCase):
         requested = bytes(range(16))
         await self.c.join("fake", session_uuid=requested)
         join = self.sent()[0].ctrlSrvrJoinSession
+        sub_frame = self.c.ws.send.call_args_list[1].args[0]
+        self.assertEqual(sub_frame[0], 2)
+        size, offset = self.c.codec._decode_varint(sub_frame, 1)
+        sub = envelope.Subscribe.FromString(sub_frame[offset:offset + size])
+        self.assertEqual(list(sub.channels), [requested])
         self.assertEqual(join.sessionUuid, requested)
         self.assertFalse(join.HasField("deviceInfo"))
         for response in (session(), message(81)):

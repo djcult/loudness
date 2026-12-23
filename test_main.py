@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import websockets
 from qobuz_proxy.auth.tokens import WSToken
 from qobuz_proxy.connect.protocol import ProtocolCodec
-from qobuz_proxy.proto import payload
+from qobuz_proxy.proto import envelope, payload
 
 from main import ControllerService, controller_client, orchestrate
 from test_controller import session, snapshot, report
@@ -98,10 +98,12 @@ class IntegratedTest(unittest.IsolatedAsyncioTestCase):
             sockets.append(ws)
             try:
                 await ws.recv()  # authenticate
-                await ws.recv()  # account subscription
+                sub_frame = await ws.recv()
+                size, offset = codec._decode_varint(sub_frame, 1)
+                subscribed = envelope.Subscribe.FromString(sub_frame[offset:offset + size])
                 frame = codec.decode_frame(await ws.recv())
                 join = payload.QConnectBatch.FromString(frame.payload).messages[0].ctrlSrvrJoinSession
-                joins.append((join.sessionUuid, join.HasField("deviceInfo")))
+                joins.append((join.sessionUuid, join.HasField("deviceInfo"), tuple(subscribed.channels)))
                 reply = session()
                 reply.srvrCtrlSessionState.sessionUuid = join.sessionUuid
                 batch = payload.QConnectBatch(messages=[reply, snapshot(), report(22)])
@@ -131,11 +133,11 @@ class IntegratedTest(unittest.IsolatedAsyncioTestCase):
                     handler._active = True
                     await until(lambda: service.get_controller() is not None and service.get_controller().current == 22)
                     first = service.get_controller()
-                    self.assertEqual(joins, [(first_uuid, False)])
+                    self.assertEqual(joins, [(first_uuid, False, (first_uuid,))])
                     manager._session_uuid = second_uuid
                     self.assertIsNone(service.get_controller())  # stale result is immediately hidden
                     await until(lambda: service.get_controller() is not None and service.get_controller() is not first)
-                    self.assertEqual(joins, [(first_uuid, False), (second_uuid, False)])
+                    self.assertEqual(joins, [(first_uuid, False, (first_uuid,)), (second_uuid, False, (second_uuid,))])
                     handler._active = False
                     self.assertIsNone(service.get_controller())
                     await until(lambda: service.connection is None)
