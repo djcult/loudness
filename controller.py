@@ -170,11 +170,21 @@ class Controller:
         if line == "refresh":
             return await self.refresh()
         if line == "titles":
-            for _, track in self.rows[:30]:
-                if track not in self.names:
-                    data = await api.get_track_metadata(str(track))
-                    if data:
-                        self.names[track] = clean(f"{data.get('artist', '')} — {data.get('title', '')}")
+            if self.version is None:
+                return self.show()
+            tracks = list(dict.fromkeys(track for _, track in self.rows[:30]))
+            print(f"Looking up titles for {len(tracks)} distinct tracks…")
+            for track in tracks:
+                if track in self.names:
+                    continue
+                data = await api.get_track_metadata(str(track)) or {}
+                title = clean(data.get("title") or "").strip()
+                artist = clean(data.get("artist") or "").strip()
+                if title:
+                    self.names[track] = f"{artist} — {title}" if artist else title
+                else:
+                    print(f"No title returned for track {track}.")
+            print(f"Resolved {sum(t in self.names for t in tracks)}/{len(tracks)} titles.")
             return self.show()
         if not self.control or line not in ("play", "pause", "next", "prev"):
             print("Commands: queue, titles, refresh, quit." + (
@@ -217,40 +227,46 @@ async def console(controller, api):
         transport.close()
 
 
+async def signed_in_client(creds):
+    # Match the renderer. In proxy 1.9.0 __aenter__ freezes HTTP headers
+    # before login. Per-request sessions include the current user token.
+    api = QobuzAPIClient(OAUTH_APP_ID, OAUTH_APP_SECRET)
+    if not await api.login_with_token(creds["user_id"], creds["user_auth_token"]):
+        raise SystemExit("Cached login rejected. Sign into Loudness again.")
+    return api
+
+
 async def run(args):
     creds = load_user_token()
     if not creds:
         raise SystemExit("No cached login. Sign into Loudness with sh play.sh first.")
-    async with QobuzAPIClient(OAUTH_APP_ID, OAUTH_APP_SECRET) as api:
-        if not await api.login_with_token(creds["user_id"], creds["user_auth_token"]):
-            raise SystemExit("Cached login rejected. Sign into Loudness again.")
-        token = await api.get_ws_token()
-        if not token:
-            raise SystemExit("Could not mint a controller WebSocket token.")
-        async with websockets.connect(token.endpoint, origin="https://play.qobuz.com",
-                                      subprotocols=["qws"], ping_interval=25) as ws:
-            controller = Controller(ws, args.control)
-            await controller.join(token.jwt, args.device_info)
-            tasks = [asyncio.create_task(controller.receive()),
-                     asyncio.create_task(controller.joined.wait())]
-            try:
-                done, _ = await asyncio.wait(tasks, timeout=15, return_when=asyncio.FIRST_COMPLETED)
-                if not done:
-                    raise SystemExit("No session after 15s. Try sh controller.sh --device-info.")
-                if tasks[0] in done:
-                    tasks[0].result()
-                    raise SystemExit("Join ended early. Try sh controller.sh --device-info.")
-                print("Transport enabled for the active Qobuz output." if args.control else "Read only.")
-                await controller.command("help", api)
-                tasks[1] = asyncio.create_task(console(controller, api))
-                done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-                for task in done:
-                    task.result()
-            finally:
-                for task in tasks:
-                    task.cancel()
-                await asyncio.gather(*tasks, return_exceptions=True)
-
+    api = await signed_in_client(creds)
+    token = await api.get_ws_token()
+    if not token:
+        raise SystemExit("Could not mint a controller WebSocket token.")
+    async with websockets.connect(token.endpoint, origin="https://play.qobuz.com",
+                                  subprotocols=["qws"], ping_interval=25) as ws:
+        controller = Controller(ws, args.control)
+        await controller.join(token.jwt, args.device_info)
+        tasks = [asyncio.create_task(controller.receive()),
+                 asyncio.create_task(controller.joined.wait())]
+        try:
+            done, _ = await asyncio.wait(tasks, timeout=15, return_when=asyncio.FIRST_COMPLETED)
+            if not done:
+                raise SystemExit("No session after 15s. Try sh controller.sh --device-info.")
+            if tasks[0] in done:
+                tasks[0].result()
+                raise SystemExit("Join ended early. Try sh controller.sh --device-info.")
+            print("Transport enabled for the active Qobuz output." if args.control else "Read only.")
+            await controller.command("help", api)
+            tasks[1] = asyncio.create_task(console(controller, api))
+            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                task.result()
+        finally:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()

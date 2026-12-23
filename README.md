@@ -3,7 +3,7 @@
 ## Standalone controller experiment
 
 Keep `sh play.sh` running and select **Loudness ALSA** from the Qobuz app.
-In a second terminal in this checkout, run `sh controller.sh`. This reads
+In a second terminal in this checkout, run `sh controller.sh --device-info`. This reads
 the existing sign-in from `.probe/credentials.json` and requests a fresh
 WebSocket token. It starts no speaker, audio backend or HTTP service.
 It depends on the pinned proxy's protobufs and private framing helpers.
@@ -11,20 +11,20 @@ It depends on the pinned proxy's protobufs and private framing helpers.
 The first run is read-only. Check for "Joined Qobuz Connect", a queue
 version and track IDs. Compare the marked item with the phone. Try
 reordering, removing and shuffling on the phone. Check that the player
-keeps playing, remains selected and no extra speaker appears. If the join
-fails, try `sh controller.sh --device-info`. That sends a distinct device
-identity and may add "Loudness Controller" to the picker. Leave the original
+keeps playing and remains selected. The tested join uses a distinct
+device identity and may add "Loudness Controller" to the picker. Omit
+`--device-info` to experiment with a device-free join. Leave the original
 output selected. Never paste login files or tokens into a bug report.
 
 | Command | Probe behaviour |
 | --- | --- |
 | `queue` | Print the latest main queue in server play order. Autoplay extras are counted separately. |
-| `titles` | Fetch artist and title for the first 30 rows, cached for this run. |
+| `titles` | Fetch artist and title for the first 30 rows, cached for this run. Repeat to retry missing titles. |
 | `refresh` | Request queue and active renderer state again. |
 | `quit` | Close only the controller. Restart manually after disconnect or expiry. |
 
 For transport tests, lower the amplifier volume, verify the active output
-on the phone, then restart with `sh controller.sh --control`. Commands
+on the phone, then restart with `sh controller.sh --device-info --control`. Commands
 affect the account's **currently active renderer**, which can change during
 the test. Try `pause`, `play`, `next` and `prev` one at a time. Wait for
 each reported change before the next command. The probe never selects a

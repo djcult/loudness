@@ -2,13 +2,15 @@ import asyncio
 import io
 import unittest
 from contextlib import redirect_stdout
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import websockets
+from aiohttp import web
+from aiohttp.test_utils import TestServer
 from qobuz_proxy.connect.protocol import ProtocolCodec
 from qobuz_proxy.proto import common, payload
 
-from controller import Controller, frames
+from controller import Controller, QobuzAPIClient, frames, signed_in_client
 
 
 def message(kind):
@@ -116,3 +118,31 @@ class ControllerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([m.messageType for m in self.sent()], [76, 77])
         with self.assertRaises(ValueError):
             list(frames(self.c.codec, bytes([6, 90])))
+
+    async def test_titles_use_login_token_and_retry_only_missing_tracks(self):
+        requests = []
+
+        async def login(request):
+            return web.json_response({"user_auth_token": "fresh-test-token"})
+
+        async def metadata(request):
+            track = request.query["track_id"]
+            requests.append((track, request.headers.get("X-User-Auth-Token")))
+            if track == "300" and len(requests) == 2:
+                return web.json_response({"title": ""})
+            return web.json_response({"title": "Example", "performer": {"name": "Artist"}})
+
+        app = web.Application()
+        app.router.add_post("/user/login", login)
+        app.router.add_get("/track/get", metadata)
+        async with TestServer(app) as server:
+            with patch.object(QobuzAPIClient, "API_BASE", str(server.make_url("/")).rstrip("/")):
+                api = await signed_in_client({"user_id": "1", "user_auth_token": "old-test-token"})
+                await self.c.handle(snapshot())
+                await self.c.command("titles", api)
+                self.assertEqual(self.c.names, {100: "Artist — Example"})
+                self.assertIn("Resolved 1/2", self.output.getvalue())
+                await self.c.command("titles", api)
+        self.assertEqual(requests, [(t, "fresh-test-token") for t in ("100", "300", "300")])
+        self.assertIn("Resolved 2/2", self.output.getvalue())
+        self.assertNotIn("test-token", self.output.getvalue())
