@@ -10,7 +10,7 @@ from aiohttp.test_utils import TestServer
 from qobuz_proxy.connect.protocol import ProtocolCodec
 from qobuz_proxy.proto import common, envelope, payload
 
-from controller import Controller, ControllerSessionMismatch, QobuzAPIClient, frames, signed_in_client
+from controller import Controller, ControllerJoinRejected, ControllerSessionMismatch, QobuzAPIClient, frames, signed_in_client
 from control_model import Action
 
 
@@ -116,6 +116,36 @@ class ControllerTest(unittest.IsolatedAsyncioTestCase):
             await self.c.join("fake", device=True, session_uuid=requested)
         with self.assertRaises(ValueError):
             await self.c.join("fake", session_uuid=b"invalid")
+
+    async def test_minimal_join_omits_device_type_and_capabilities(self):
+        await self.c.join("fake", device=True, minimal_device=True)
+        join = self.sent()[0].ctrlSrvrJoinSession
+        self.assertFalse(join.HasField("sessionUuid"))
+        self.assertEqual(join.deviceInfo.deviceUuid, self.c.codec.device_uuid)
+        self.assertEqual(join.deviceInfo.friendlyName, "Loudness Controller")
+        for field in ("type", "brand", "model", "capabilities"):
+            self.assertFalse(join.deviceInfo.HasField(field))
+        sub_frame = self.c.ws.send.call_args_list[1].args[0]
+        size, offset = self.c.codec._decode_varint(sub_frame, 1)
+        sub = envelope.Subscribe.FromString(sub_frame[offset:offset + size])
+        self.assertEqual(list(sub.channels), [])
+        for msg in (session(), snapshot(), report(22)):
+            await self.c.handle(msg)
+        self.assertTrue(self.c.joined.is_set())
+        self.assertTrue((await self.c.transport(Action.NEXT)).accepted)
+
+    async def test_experimental_join_rejection_safe_diagnostics(self):
+        await self.c.join("fake", session_uuid=bytes(16))
+        error = message(1)
+        error.error.code = "INVALID_REQUEST"
+        error.error.message = "Missing deviceInfo for token TEST-SECRET"
+        with self.assertRaises(ControllerJoinRejected):
+            await self.c.handle(error)
+        self.assertIn("code=INVALID_REQUEST", self.output.getvalue())
+        self.assertIn("device info", self.output.getvalue())
+        self.assertIn("missing/required", self.output.getvalue())
+        self.assertNotIn("TEST-SECRET", self.output.getvalue())
+        self.assertFalse(self.c.joined.is_set())
 
     async def test_transport_and_queue_invalidation(self):
         await self.c.join("fake", device=True)

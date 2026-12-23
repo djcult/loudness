@@ -4,6 +4,7 @@ import argparse
 import asyncio
 from collections import Counter
 import logging
+import re
 import sys
 import uuid
 
@@ -31,6 +32,10 @@ def clean(value):
     return "".join(c for c in value if c.isprintable())[:120]
 
 
+class ControllerJoinRejected(RuntimeError):
+    """The Qobuz server returned a protocol error before the join completed."""
+
+
 class ControllerSessionMismatch(RuntimeError):
     """The server did not confirm the explicit controller session."""
 
@@ -42,6 +47,7 @@ class Controller:
         self.codec = ProtocolCodec(device_uuid or uuid.uuid4().bytes)
         self.session = None
         self.expected_session_uuid = None
+        self.experimental_join = False
         self.received_envelopes = Counter()
         self.received_messages = Counter()
         self.active = self.current = self.version = self.playing = None
@@ -58,13 +64,16 @@ class Controller:
             batch.messages.append(message)
             await self.ws.send(self.codec.encode_payload(batch.SerializeToString()))
 
-    async def join(self, jwt, device=False, session_uuid=None):
+    async def join(self, jwt, device=False, session_uuid=None, minimal_device=False):
+        if minimal_device and (not device or session_uuid is not None):
+            raise ValueError("Minimal device join requires device info and account subscription")
         if session_uuid is not None:
             if not isinstance(session_uuid, bytes) or len(session_uuid) != 16:
                 raise ValueError("Session UUID must be 16 bytes")
             if device:
                 raise ValueError("Explicit hidden join must omit device information")
         self.expected_session_uuid = session_uuid
+        self.experimental_join = session_uuid is not None or minimal_device
         await self.ws.send(self.codec.encode_authenticate(jwt))
         if session_uuid is not None:
             # Explicit session join: listen on the same session channel as
@@ -83,14 +92,17 @@ class Controller:
             info = msg.ctrlSrvrJoinSession.deviceInfo
             info.deviceUuid = self.codec.device_uuid
             info.friendlyName = "Loudness Controller"
-            info.type = common.DEVICE_TYPE_LAPTOP
-            info.brand = "Loudness"
-            info.model = "Probe"
-            info.capabilities.minAudioQuality = 1
-            info.capabilities.maxAudioQuality = 4
+            if not minimal_device:
+                info.type = common.DEVICE_TYPE_LAPTOP
+                info.brand = "Loudness"
+                info.model = "Probe"
+                info.capabilities.minAudioQuality = 1
+                info.capabilities.maxAudioQuality = 4
         await self.send(msg)
         if session_uuid is not None:
             print("Hidden controller: subscribed to renderer session channel; explicit join sent.")
+        if minimal_device:
+            print("Minimal controller: UUID and name only; no device type or audio capabilities sent.")
         print("Controller join sent. Waiting for Qobuz session state…")
 
     async def refresh(self):
@@ -115,7 +127,30 @@ class Controller:
 
     async def handle(self, msg):
         kind = msg.messageType
-        if kind in (81, 86):
+        if kind == 1:
+            # Never print the server's unrestricted error message or payload.
+            error = msg.error if msg.HasField("error") else None
+            code = error.code if error else ""
+            code = code if re.fullmatch(r"[A-Za-z0-9_.-]{1,48}", code) else "unavailable"
+            # Give a useful diagnostic without echoing text containing IDs/tokens.
+            words = error.message.lower() if error else ""
+            hints = []
+            for label, pattern in (
+                ("device info", r"device.?info|device information|device uuid|deviceuuid"),
+                ("capabilities", r"capabilit"),
+                ("session", r"session"),
+                ("subscription", r"subscrib"),
+                ("permission/authentication", r"auth|permission|forbidden"),
+                ("missing/required", r"missing|required|mandatory"),
+                ("invalid", r"invalid"),
+            ):
+                if re.search(pattern, words):
+                    hints.append(label)
+            suffix = f" · categories: {', '.join(hints)}" if hints else ""
+            print(f"Qobuz protocol error: code={code}{suffix}")
+            if self.experimental_join and not self.joined.is_set():
+                raise ControllerJoinRejected("Qobuz rejected the experimental join")
+        elif kind in (81, 86):
             # The pinned schema calls tag 2 sessionId. Newer clients interpret
             # it as the active renderer ID. Never use tag 4 as a track index.
             if kind == 81:
@@ -186,7 +221,7 @@ class Controller:
     async def receive(self):
         async for data in self.ws:
             for frame in frames(self.codec, data):
-                if self.expected_session_uuid is not None and not self.joined.is_set():
+                if self.experimental_join and not self.joined.is_set():
                     self.received_envelopes[frame.msg_type.name] += 1
                 if frame.msg_type in (MessageType.ERROR, MessageType.DISCONNECT):
                     print("Qobuz", frame.msg_type.name, "during controller session.")
@@ -195,7 +230,7 @@ class Controller:
                     batch = self.codec.decode_qconnect_batch(frame.payload)
                     if batch:
                         for msg in batch.messages:
-                            if self.expected_session_uuid is not None and not self.joined.is_set():
+                            if self.experimental_join and not self.joined.is_set():
                                 self.received_messages[msg.messageType] += 1
                             await self.handle(msg)
         print("Socket closed.")

@@ -49,13 +49,16 @@ def active_renderer_uuid(app):
 
 
 class ControllerService:
-    def __init__(self, app, device_uuid, retry_seconds=5, poll_seconds=1, hidden=False):
+    def __init__(self, app, device_uuid, retry_seconds=5, poll_seconds=1, hidden=False, minimal_device=False):
         self.app = app
         self.device_uuid = device_uuid
         self.retry_seconds = retry_seconds
         self.poll_seconds = poll_seconds
         self.connection = None
+        if hidden and minimal_device:
+            raise ValueError("Select one controller experiment")
         self.hidden = hidden
+        self.minimal_device = minimal_device
         self.connection_session = None
 
     async def connect(self, identity, session_uuid=None):
@@ -68,20 +71,21 @@ class ControllerService:
         async with websockets.connect(token.endpoint, origin="https://play.qobuz.com",
                                       subprotocols=["qws"], ping_interval=25) as ws:
             controller = Controller(ws, control=True, device_uuid=self.device_uuid)
-            await controller.join(token.jwt, device=not self.hidden, session_uuid=session_uuid)
+            await controller.join(token.jwt, device=not self.hidden, session_uuid=session_uuid,
+                                  minimal_device=self.minimal_device)
             receiver = asyncio.create_task(controller.receive())
             joined = asyncio.create_task(controller.joined.wait())
             try:
                 done, _ = await asyncio.wait((receiver, joined), timeout=15,
                                              return_when=asyncio.FIRST_COMPLETED)
                 if receiver in done:
-                    if self.hidden and not controller.joined.is_set():
-                        print("Hidden join ended:", controller.join_diagnostics())
+                    if (self.hidden or self.minimal_device) and not controller.joined.is_set():
+                        print("Experimental join ended:", controller.join_diagnostics())
                     await receiver
                     return
                 if joined not in done:
-                    if self.hidden:
-                        print("Hidden join timed out:", controller.join_diagnostics())
+                    if self.hidden or self.minimal_device:
+                        print("Experimental join timed out:", controller.join_diagnostics())
                     raise TimeoutError("Controller join timed out")
                 if self.hidden and active_renderer_uuid(self.app) != session_uuid:
                     return
@@ -89,6 +93,8 @@ class ControllerService:
                 self.connection = (identity, controller, api)
                 if self.hidden:
                     print("Hidden controller joined the active renderer session (no device info sent).")
+                if self.minimal_device:
+                    print("Minimal controller joined (no type or audio capabilities sent).")
                 print("Controller ready. Commands: queue, titles, refresh, play, pause, next, prev, reconnect, quit.")
                 # Qobuz may disconnect at token expiry. Reconnect before expiry
                 # with a new token and a fresh mirror (no queued commands).
@@ -215,7 +221,8 @@ async def run(args):
     app = create_app(args.config, args.device, args.decoder, args.quiet_qobuz)
     # Stable across reconnects, distinct from the configured renderer.
     device_uuid = uuid.uuid5(uuid.UUID(app._config.speakers[0].uuid), "Loudness Controller").bytes
-    service = ControllerService(app, device_uuid, hidden=args.hidden_controller)
+    service = ControllerService(app, device_uuid, hidden=args.hidden_controller,
+                                minimal_device=args.minimal_controller)
     async def stop_qobuz():
         for speaker in list(app._speakers):
             player = speaker._player
@@ -260,6 +267,9 @@ if __name__ == "__main__":
     parser.add_argument("--dsp", type=Path, default=Path("dsp.example.yaml"))
     parser.add_argument("--decoder", choices=("pyav", "flac"), default="pyav")
     parser.add_argument("--quiet-qobuz", action="store_true", help="Hide qobuz-proxy debug and info logs")
-    parser.add_argument("--hidden-controller", action="store_true",
-                        help="Experiment: explicit session join without controller device info")
+    controller_mode = parser.add_mutually_exclusive_group()
+    controller_mode.add_argument("--hidden-controller", action="store_true",
+                                 help="Experiment: explicit session join without controller device info")
+    controller_mode.add_argument("--minimal-controller", action="store_true",
+                                 help="Experiment: account join with only UUID and name")
     asyncio.run(run(parser.parse_args()))

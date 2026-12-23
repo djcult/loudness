@@ -213,11 +213,23 @@ the experimental connection.
 Check for the hidden-controller joined message, then try `queue`, `titles`,
 `pause`, `play`, `next` and `prev` and reorder tracks in the phone app.
 Check the device picker separately; the server may still register a device
-or keep an earlier device entry. This experiment is only wire/lifecycle tested;
-actual Qobuz service acceptance and visibility remain unverified. On timeout
-the console prints only received envelope names and message type numbers
-(no payloads or tokens). If it fails,
-restart without `--hidden-controller` to restore the known working mode.
+or keep an earlier device entry.
+The session-channel variant also received a Qobuz protocol error (message
+type 1) on the Pi. A rejection now prints the error code and recognised
+categories, never the unrestricted server text. No hidden join is confirmed.
+
+Try the second experiment independently:
+
+```sh
+sh mvp.sh --quiet-qobuz --minimal-controller
+```
+
+It uses the known-working account subscription and advertises only the stable
+controller UUID and friendly name, omitting type, brand, model and audio
+capabilities. Check whether it joins, whether queue and transport work, and
+whether the extra device remains in the picker. This variant is wire-tested
+only. The experiment flags are mutually exclusive. Restart without either
+flag to restore the known-working mode.
 
 ### Configuration
 
@@ -378,7 +390,7 @@ To compare the reference FLAC decoder, use `LOUDNESS_DECODER=flac sh play.sh`.
 ## Validation and known limitations
 
 Run `uv run python -m unittest -v`. As of the current DSP MVP, the suite
-has 55 tests covering the upstream handoff, controller protocol, reconnect,
+has 57 tests covering the upstream handoff, controller protocol, reconnect,
 queue updates, source takeover, radio codecs, decoder/ALSA sample integrity,
 seeking, gapless joins, fixed volume and DSP responses and bypass. Tests
 use simulated servers and a private virtual ALSA file output; no Qobuz account
