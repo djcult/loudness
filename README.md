@@ -38,7 +38,7 @@ flowchart LR
     URI["PlayableResource (URI)"] --> D["PyAV decoder"]
     D --> PCM["Native PCM"]
     PCM --> EQ["Optional DSP (bypass by default)"]
-    EQ --> A["ALSA hw device"]
+    EQ --> A["ALSA hw device (S32_LE)"]
 ```
 
 ### Design principles
@@ -50,8 +50,8 @@ flowchart LR
 | Separate control from rendering | The independent controller speaks directly to Qobuz Connect, observes the authoritative queue and requests transport changes. |
 | One resource boundary | Sources supply a URI, metadata and capabilities through `PlayableResource`. Decoding stays within the audio layer. |
 | Own the PCM pipeline | Use PyAV to decode and our own ALSA writer to control clocking, backpressure, exclusive device access and gapless handoff. |
-| Preserve the signal by default | Integer FLAC samples pass unchanged to an explicit ALSA hardware endpoint with DSP bypassed. Preserve native rate and channel count without software resampling or digital volume attenuation. |
-| DSP is optional and source-independent | Profiles apply after decoding and before ALSA. Fully disabled DSP forwards the original PCM bytes. |
+| Preserve the signal by default | Integer FLAC sample values are preserved exactly with DSP bypassed, using lossless left-alignment in S32_LE. Preserve native rate and channel count without software resampling or digital volume attenuation. |
+| DSP is optional and source-independent | Profiles apply after decoding and before ALSA. Fully disabled DSP forwards S32 samples unchanged and losslessly pads narrower samples without floating-point processing. |
 | Model source ownership explicitly | A single active source may play. Source switches release the previous decoder and ALSA access before starting another. |
 | Keep endpoints independent | The eventual Stream Deck, IR receiver and web UI should send common transport intents and consume player state through a consistent interface. |
 | Validate through small experiments | Establish live behaviour and test invariants before committing to a larger application structure. |
@@ -100,9 +100,14 @@ provide backpressure before the next PCM block is decoded. Cancellation waits
 for an in-flight native call to finish before closing its handle.
 
 For lossless FLAC in bypass, the audio path preserves the native samples.
-It uses S16_LE for 16-bit PCM, with 24-bit PCM represented in the high bits of the
-S32_LE container when decoded by PyAV. The logged 32-bit container is expected
-for 24-bit source music. Lossy codecs may require sample format conversion.
+The integrated MVP always opens the ALSA hardware endpoint in S32_LE.
+16-bit PCM is left-aligned with 16 zero low bits, and packed 24-bit PCM with
+eight zero low bits. PyAV already left-aligns 24-bit FLAC in S32, so those
+bytes pass through unchanged. This preserves sample values exactly while
+allowing DSP to be toggled without reopening ALSA. The standalone reference
+renderer continues to use its original native format (S16_LE for 16-bit
+PCM). The decoder log reports the input container, not the hardware output
+width. Lossy codecs may require sample format conversion.
 There is no software mixer, resampling or normal volume adjustment. Playback
 position is estimated from frames written minus ALSA delay.
 
@@ -272,15 +277,18 @@ profiles:
 Additional profiles can cascade multiple `low_shelf`, `high_shelf` and
 `peak` filters (peaks accept `q`, shelves accept `slope`). Coefficients are
 computed at the source sample rate; frequency must be below Nyquist. The
-DSP stage performs float64 SOS filtering, rounds and saturates to the original
-PCM container, and preserves filter history across compatible gapless joins.
+DSP stage performs float64 SOS filtering, rounds and saturates to signed
+32-bit PCM, and preserves filter history across compatible gapless joins.
+The 32-bit output retains sub-16-bit precision from the preamp and EQ rather
+than quantizing back to the original source depth. No dither is applied.
 Use sufficient negative preamp to limit clipping. Peak transients may still
 clip.
 
 Changing profiles or enabling/disabling DSP crossfades over 20 ms without
-changing the PCM rate or format. The fully bypassed path forwards the original
-bytes without importing NumPy/SciPy or running filters. The first activation
-can take longer while the libraries load. A new PCM handle resets filter state.
+changing the PCM rate or format. The fully bypassed path forwards existing
+S32 bytes unchanged or left-aligns narrower samples by zero-padding, without
+importing NumPy/SciPy or running filters. The first activation can take longer
+while the libraries load. A new PCM handle resets filter state.
 The profile applies equally to radio and Qobuz. Runtime toggles do not rewrite
 configuration; set `enabled: true` to enable it at startup.
 
@@ -323,7 +331,7 @@ To compare the reference FLAC decoder, use `LOUDNESS_DECODER=flac sh play.sh`.
 ## Validation and known limitations
 
 Run `uv run python -m unittest -v`. As of the current DSP MVP, the suite
-has 44 tests covering the upstream handoff, controller protocol, reconnect,
+has 47 tests covering the upstream handoff, controller protocol, reconnect,
 queue updates, source takeover, radio codecs, decoder/ALSA sample integrity,
 seeking, gapless joins, fixed volume and DSP responses and bypass. Tests
 use simulated servers and a private virtual ALSA file output; no Qobuz account
@@ -338,7 +346,9 @@ Qobuz queue mirrors require confirmed versions and item IDs for navigation;
 repeat/autoplay-specific skips are not implemented. Radio streams are not
 seekable; recovery from a failed stream requires play or selecting the preset
 again. Blocking native calls can delay source switching until they return.
-Unsupported native formats fail rather than introducing software resampling.
+The integrated MVP requires S32_LE hardware support at each native sample
+rate. Unsupported formats fail rather than introducing software resampling.
+The DAC's effective precision remains a hardware property.
 
 The reference decoder, PCM writer and original shelf EQ implementation are
 adapted from [djcult/qobuz-proxy](https://github.com/djcult/qobuz-proxy) under

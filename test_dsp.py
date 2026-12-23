@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
 from audio.dsp import Band, DspOutput, DspSettings, Profile, load_dsp
-from audio.pcm import PcmFormat
+from audio.pcm import AlsaError, PcmFormat
 from sources import SourceManager
 
 
@@ -23,6 +23,77 @@ class DspTest(unittest.TestCase):
             output.write(data)
             self.assertIs(pcm.write.call_args.args[0], data)
             output.close()
+
+    def test_bypass_lossless_padding_without_numeric_libraries(self):
+        for bits in (16, 24):
+            for channels in (1, 2):
+                with self.subTest(bits=bits, channels=channels):
+                    pcm = Mock()
+                    output = DspOutput(pcm, self.settings)
+                    fmt = PcmFormat(44100, channels, bits, total_samples=3)
+                    values = [-(1 << (bits - 1)), -1, 0, 1, (1 << (bits - 1)) - 1, 42]
+                    raw = b"".join(n.to_bytes(bits // 8, "little", signed=True) for n in values)
+                    expected = b"".join((n << (32 - bits)).to_bytes(4, "little", signed=True)
+                                        for n in values)
+                    with patch.dict(sys.modules, {"audio.eq": None}):
+                        output.open(fmt)
+                        pcm.open.assert_called_once_with(PcmFormat(44100, channels, 32, 3))
+                        output.write(raw)
+                        self.assertEqual(pcm.write.call_args.args[0], expected)
+                        with self.assertRaises(AlsaError):
+                            output.write(raw[:-1])
+                        output.close()
+
+    def test_low_bit_depth_dsp_keeps_fractional_precision_in_s32(self):
+        self.settings.profiles["test"] = Profile(-6, ())
+        self.settings.selected = "test"
+        for bits in (16, 24):
+            with self.subTest(bits=bits):
+                self.settings.enabled = True
+                pcm = Mock()
+                output = DspOutput(pcm, self.settings)
+                output.open(PcmFormat(44100, 2, bits))
+                # A single least-significant input bit, attenuated by -6 dB,
+                # must not be rounded back to that input bit depth.
+                raw = (1).to_bytes(bits // 8, "little", signed=True)
+                raw += (-1).to_bytes(bits // 8, "little", signed=True)
+                promoted = 1 << (32 - bits)
+                expected = round(promoted * 10 ** (-6 / 20))
+                output.write(raw)
+                actual = pcm.write.call_args.args[0]
+                self.assertEqual(int.from_bytes(actual[:4], "little", signed=True), expected)
+                self.assertEqual(int.from_bytes(actual[4:], "little", signed=True), -expected)
+                self.assertNotEqual(expected % promoted, 0)
+
+    def test_live_toggle_low_bit_depth_keeps_one_s32_handle(self):
+        self.settings.profiles["test"] = Profile(-6, ())
+        self.settings.selected = "test"
+        for bits in (16, 24):
+            with self.subTest(bits=bits):
+                self.settings.enabled = False
+                pcm = Mock(write=Mock(return_value=1920))
+                output = DspOutput(pcm, self.settings)
+                output.open(PcmFormat(48000, 2, bits))
+                sample = 17
+                raw = sample.to_bytes(bits // 8, "little", signed=True) * 3840
+                padded_sample = sample << (32 - bits)
+                padded = padded_sample.to_bytes(4, "little", signed=True) * 3840
+                self.assertEqual(output.write(raw), 1920)
+                self.assertEqual(pcm.write.call_args.args[0], padded)
+                self.settings.enabled = True
+                self.assertEqual(output.write(raw), 1920)
+                wet = pcm.write.call_args.args[0]
+                self.assertEqual(len(wet), len(padded))
+                self.assertEqual(int.from_bytes(wet[-4:], "little", signed=True),
+                                 round(padded_sample * 10 ** (-6 / 20)))
+                self.settings.enabled = False
+                self.assertEqual(output.write(raw), 1920)
+                self.assertEqual(pcm.write.call_args.args[0][960*8:], padded[960*8:])
+                self.assertIsNone(output.stream)
+                output.write(raw)
+                self.assertEqual(pcm.write.call_args.args[0], padded)
+                pcm.open.assert_called_once_with(PcmFormat(48000, 2, 32))
+                pcm.close.assert_not_called()
 
     def test_loudness_profile(self):
         profile = self.settings.profiles["loudness"]

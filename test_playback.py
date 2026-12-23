@@ -179,21 +179,23 @@ async def capture():
             await backend.play(url, BackendTrackMetadata(str(rate)))
             await asyncio.wait_for(ended.wait(), 5)
             actual = Path("out.raw").read_bytes()
-            expected = raw if bits == 16 else b"".join(
-                b"\x00" + raw[i:i+3] for i in range(0, len(raw), 3)
+            width = bits // 8
+            expected = b"".join(
+                bytes(4 - width) + raw[i:i+width] for i in range(0, len(raw), width)
             )
             if actual != expected or await backend.get_position() != 1000:
                 raise AssertionError(f"Sample or position mismatch at {rate} Hz / {bits} bit")
             # Compare the original executable against exactly the same input.
             reference = AudioPlayer(AlsaPcm("hw:LOUDNESS_TEST,0"), decoder="flac")
             await reference.play(PlayableResource(fresh), 0, lambda: None)
-            if Path("out.raw").read_bytes() != expected:
+            reference_expected = raw if bits == 16 else expected
+            if Path("out.raw").read_bytes() != reference_expected:
                 raise AssertionError("Reference decoder mismatch")
 
             # Seek off a FLAC block boundary on disk and over HTTP.
             Path("track.flac").write_bytes(encoded)
             offset = 337
-            stride = 4 if bits == 16 else 8
+            stride = 8
             suffix = expected[(rate * offset // 1000) * stride:]
             for uri in ("track.flac", str(server.make_url("/range")), fresh):
                 await backend.player.play(PlayableResource(uri), offset, lambda: None)
@@ -231,7 +233,21 @@ async def capture():
             if Path("out.raw").read_bytes() != expected:
                 raise AssertionError(f"Gapless mismatch at {rate} Hz / {bits} bit")
             encoded = encode(raw)
-            print(f"Exact ALSA capture, seek and gapless join: {rate} Hz / {bits} bit")
+            if bits == 16:
+                # Confirm the real renderer writes the full 32-bit DSP result,
+                # rather than rounding to the original 16-bit sample width.
+                from audio.eq import EqStream
+                settings.enabled = True
+                ended.clear()
+                await backend.play(fresh, BackendTrackMetadata("eq16"))
+                await asyncio.wait_for(ended.wait(), 5)
+                wet = EqStream(PcmFormat(rate, 2, 32), settings.profiles, "loudness").process(expected, "loudness")
+                if Path("out.raw").read_bytes() != wet:
+                    raise AssertionError("16-bit source with 32-bit DSP capture mismatch")
+                if not any(wet[0::4]):
+                    raise AssertionError("DSP unexpectedly discarded the extra precision")
+                settings.enabled = False
+            print(f"Exact S32 ALSA capture, seek and gapless join: {rate} Hz / {bits} bit source")
         # Interrupt a live decoder after its first write. The next
         # play must acquire the output and must be the only one reporting EOF.
         ended.clear()

@@ -1,10 +1,12 @@
 """Optional DSP configuration and common PCM output stage."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 from pathlib import Path
 
 import yaml
+
+from .pcm import AlsaError, ExactFormatError
 
 
 @dataclass(frozen=True)
@@ -80,22 +82,40 @@ def load_dsp(path: Path):
 
 
 class DspOutput:
-    """Decorate the PCM output. Disabled writes forward the same bytes object."""
+    """Keep the hardware at S32_LE so DSP can toggle without reopening it."""
 
     def __init__(self, output, settings):
         self.output = output
         self.settings = settings
         self.format = None
+        self.input_format = None
         self.stream = None
         self.initial = None
 
     def open(self, fmt):
-        self.output.open(fmt)
-        self.format = fmt
+        if fmt.bits_per_sample not in (16, 24, 32):
+            raise ExactFormatError(f"Unsupported source bit depth: {fmt.bits_per_sample}")
+        output_format = replace(fmt, bits_per_sample=32)
+        self.output.open(output_format)
+        self.input_format = fmt
+        self.format = output_format
         self.initial = self.settings.active
         self.stream = None
 
     def write(self, data):
+        if self.input_format is None:
+            raise AlsaError("PCM is not open")
+        width = self.input_format.bits_per_sample // 8
+        if not data or len(data) % (width * self.input_format.channels):
+            raise AlsaError("PCM write is not aligned to complete source frames")
+        if width != 4:
+            # Left-align signed PCM, padding only the least significant bits.
+            # Byte slices avoid importing NumPy or doing floating-point work
+            # in bypass. S32 input already has the correct alignment.
+            padded = bytearray(len(data) // width * 4)
+            for i in range(width):
+                padded[4 - width + i::4] = data[i::width]
+            data = bytes(padded)
         active = self.settings.active
         if active is not None or self.stream is not None:
             if self.stream is None:
@@ -118,5 +138,5 @@ class DspOutput:
         self.output.drop()
 
     def close(self):
-        self.stream = self.format = self.initial = None
+        self.stream = self.format = self.input_format = self.initial = None
         self.output.close()
