@@ -1,308 +1,345 @@
 # Loudness
 
-## Optional DSP
+Loudness is a native audio player for the Raspberry Pi. It brings Qobuz Connect,
+internet radio and, eventually, local music together through one PCM playback
+architecture. It aims to preserve the audio signal by default while allowing
+optional DSP and flexible control surfaces.
 
-Run `sh mvp.sh` as before. DSP is disabled by default and the original integer
-PCM bytes go directly to ALSA. Type `dsp on` while playing Qobuz or radio
-to enable the loudness preset. Type `dsp off` to return to bit-perfect
-bypass, `dsp toggle` to switch, and `dsp` to show the selected profile.
+**Development status:** working multi-source MVP. Qobuz playback, the independent
+controller, gapless playback and radio switching have been tried on the Pi.
+The console is the current control endpoint. Local music playback, Stream Deck,
+infrared control and a new unified playback-state API are future work.
 
-The first run copies `dsp.example.yaml` to `.probe/dsp.yaml`. Edit this file
-to change or add named profiles, then restart. The loudness preset has
--6 dB preamp, +6 dB low shelf at 160 Hz and +1 dB high shelf at 3500 Hz,
-both slope 0.5. Filters can be cascaded in any order: `low_shelf`,
-`high_shelf` (with `slope`), and `peak` (with `q`). Type `dsp <profile>`
-to select and enable a named profile. Set `enabled: true` in your configuration
-to start with the selected profile enabled.
+## Architecture
 
-The stage uses sample-rate-specific biquads, float64 processing and a 20 ms
-crossfade when toggling or changing profiles. Output stays at the native
-rate and PCM container depth. A new open/seek resets filter state; gapless
-joins keep it. No mixer or resampling is introduced. Use sufficient negative
-preamp to avoid clipping (the final integer output saturates). A filter must
-be below the current sample rate's Nyquist frequency. Enabled DSP modifies
-the samples; fully disabled DSP does not import NumPy/SciPy or process samples.
-The first activation can take longer while loading the numeric libraries in a background worker.
-Runtime toggle resets to configuration on restart. See [ADR-004](docs/adr-004.md). The Pi listening test
-remains necessary to check performance and audible transitions.
+One Python process supervises the Qobuz renderer, the independent Qobuz controller
+and local source selection. Qobuz Connect owns the cloud playback queue; Loudness
+owns its local audio output. Radio currently uses a local list of station presets.
 
-## Two-source MVP — ADR-003
+```mermaid
+flowchart TD
+    UI["Console (implemented)"] --> O["Loudness orchestration"]
+    O --> C["Qobuz controller"]
+    C <-->|"Controller WebSocket"| Cloud["Qobuz Connect"]
+    Cloud <-->|"Renderer WebSocket"| R["qobuz-proxy renderer"]
+    R --> Q["Qobuz source adapter"]
+    O --> Radio["Radio presets"]
+    Q --> S["Source manager"]
+    Radio --> S
+    S --> P["AudioPlayer"]
+```
 
-Run `sh mvp.sh` as before. The first run creates `.probe/radio.yaml` from
-`radio.example.yaml`, so you can edit station names, URLs and order without
-changing the code. Restart to reload the file. Qobuz is selected at startup.
+The source manager controls access to one physical ALSA output. Qobuz and radio
+have their own decoder sessions and source state, with the shared playback
+implementation and DSP/output stage.
 
-| Console command | Action |
+```mermaid
+flowchart LR
+    URI["PlayableResource (URI)"] --> D["PyAV decoder"]
+    D --> PCM["Native PCM"]
+    PCM --> EQ["Optional DSP (bypass by default)"]
+    EQ --> A["ALSA hw device"]
+```
+
+### Design principles
+
+| Principle | Consequence |
 | --- | --- |
-| `radio` | List radio presets |
-| `radio lounge` | Switch to Pure Lounge (or use another preset ID) |
-| `source` | Show selected source |
-| `next` / `prev` | Next/previous track for Qobuz, preset for radio |
-| `pause` / `play` | Pause/resume Qobuz or stop/reopen live radio |
-| `qobuz` | Stop radio and re-enable Qobuz, then start playback |
-| `quit` | Stop the MVP |
+| Loudness owns the application | It starts and supervises upstream components as a Python library. Source policy, audio playback and DSP live in Loudness. |
+| Use qobuz-proxy as a dependency | Reuse its Connect renderer, authentication, discovery, metadata and protocol machinery. Maintain the integration boundary and pin the tested upstream version. |
+| Separate control from rendering | The independent controller speaks directly to Qobuz Connect, observes the authoritative queue and requests transport changes. |
+| One resource boundary | Sources supply a URI, metadata and capabilities through `PlayableResource`. Decoding stays within the audio layer. |
+| Own the PCM pipeline | Use PyAV to decode and our own ALSA writer to control clocking, backpressure, exclusive device access and gapless handoff. |
+| Preserve the signal by default | Integer FLAC samples pass unchanged to an explicit ALSA hardware endpoint with DSP bypassed. Preserve native rate and channel count without software resampling or digital volume attenuation. |
+| DSP is optional and source-independent | Profiles apply after decoding and before ALSA. Fully disabled DSP forwards the original PCM bytes. |
+| Model source ownership explicitly | A single active source may play. Source switches release the previous decoder and ALSA access before starting another. |
+| Keep endpoints independent | The eventual Stream Deck, IR receiver and web UI should send common transport intents and consume player state through a consistent interface. |
+| Validate through small experiments | Establish live behaviour and test invariants before committing to a larger application structure. |
 
-The presets are lounge, salad, radiotrance, lapfox, bfm and isekoi.
-Radio always uses PyAV; the optional FLAC subprocess remains available for
-Qobuz. The same explicit ALSA hw device is shared exclusively between sources.
-While radio is playing, press Play in the Qobuz app to switch back automatically
-if Loudness ALSA is still the active renderer on the same connection.
-The source manager ignores older queued commands, playback messages arriving
-during the initial handover, and Play snapshots on a reconnected renderer.
-If the automatic switch is unavailable, type `qobuz` and press Play again. See [ADR-003](docs/adr-003.md).
+### How we use qobuz-proxy
 
-## Integrated MVP — ADR-002
+[Upstream qobuz-proxy](https://github.com/leolobato/qobuz-proxy) is pinned to
+commit `9d04c29dd658df045d231fbf3a05325af14713cf` (1.9.0) in
+[`pyproject.toml`](pyproject.toml). Loudness instantiates the upstream
+`QobuzProxy` application inside its own process.
 
-Run `sh mvp.sh` in an interactive terminal. It starts the fixed-volume ALSA
-renderer and a separate Qobuz Connect controller in the same process, using
-the existing `.probe/alsa.yaml` and login. Stop any other Loudness player
-or controller first. As with `play.sh`, lower the amplifier volume before
-playing, and optionally pass an explicit `hw:` device as the first argument.
+- **Renderer:** upstream handles login, discovery, Connect sessions, quality
+  negotiation, streaming URL resolution and renewal, commands and listening
+  reports. The Loudness backend adapter receives the resolved resource and
+  delegates playback to our audio layer.
+- **Controller:** Loudness instantiates a separate API client and WebSocket,
+  reusing upstream protobuf classes and protocol framing. It reads the full
+  Connect queue, fetches titles using the authenticated account and sends
+  transport commands to the active renderer through Qobuz Connect. The cloud
+  remains authoritative for Qobuz queue order and playback state.
+- **Lifecycle:** the controller uses the renderer application's validated
+  account credentials but obtains its own WebSocket token and session state.
+  Controller disconnects, reconnects and expiry are supervised independently
+  of audio playback.
 
-Select **Loudness ALSA** in the Qobuz app. The controller appears separately
-as **Loudness Controller**; do not select it as an audio output.
+The dependency's source is unmodified. Version-sensitive integration points
+include a scoped runtime replacement of the speaker's backend factory, a
+scoped command-handler adapter for source takeover, and access to internal
+authentication, speaker and protocol attributes. The replacements are restored
+on exit. The upstream pin and regression tests make these integration points
+explicit. Review them and rerun tests before upgrading the pin.
 
-Type `queue`, `titles`, `refresh`, `play`, `pause`, `next` or `prev` in the
-same terminal. Transport commands target the account’s active renderer via
-Qobuz Connect. Check the selected output before sending them. The queue
-is refreshed from Qobuz on edits. `reconnect` closes only the controller
-socket; it should reconnect after about five seconds while playback continues.
-Use `quit` or Ctrl+C to stop both components. With no interactive terminal,
-the player and controller run without console commands.
+### Why PyAV and our own ALSA playback?
 
-The existing `play.sh` and `controller.sh` remain available independently.
-See [ADR-002](docs/adr-002.md) for the decision and limitations.
+PyAV exposes FFmpeg decoding through Python and supports FLAC, MP3, Ogg and
+other formats through the same interface for HTTP streams and files. It handles
+container parsing, codec decoding and seeking, leaving Loudness in control of
+PCM samples. MPV was considered as an alternative player/decoder. Driving
+ALSA directly keeps the DSP, future spectrum taps, sample timing and source
+handover in our application.
 
-## Standalone controller experiment
+`audio/pyav_decoder.py` confines PyAV types to the decoder. Qobuz supplies a
+resolved URL, radio supplies a configured stream URL, and both use
+`audio/player.py`. Native calls run in worker threads. Blocking ALSA writes
+provide backpressure before the next PCM block is decoded. Cancellation waits
+for an in-flight native call to finish before closing its handle.
 
-Keep `sh play.sh` running and select **Loudness ALSA** from the Qobuz app.
-In a second terminal in this checkout, run `sh controller.sh --device-info`. This reads
-the existing sign-in from `.probe/credentials.json` and requests a fresh
-WebSocket token. It starts no speaker, audio backend or HTTP service.
-It depends on the pinned proxy's protobufs and private framing helpers.
+For lossless FLAC in bypass, the audio path preserves the native samples.
+It uses S16_LE for 16-bit PCM, with 24-bit PCM represented in the high bits of the
+S32_LE container when decoded by PyAV. The logged 32-bit container is expected
+for 24-bit source music. Lossy codecs may require sample format conversion.
+There is no software mixer, resampling or normal volume adjustment. Playback
+position is estimated from frames written minus ALSA delay.
 
-The first run is read-only. Check for "Joined Qobuz Connect", a queue
-version and track IDs. Compare the marked item with the phone. Try
-reordering, removing and shuffling on the phone. Check that the player
-keeps playing and remains selected. The tested join uses a distinct
-device identity and may add "Loudness Controller" to the picker. Omit
-`--device-info` to experiment with a device-free join. Leave the original
-output selected. Never paste login files or tokens into a bug report.
+We retain the previous FLAC subprocess decoder solely as a reference and
+diagnostic option. PyAV is the default, and radio always uses PyAV.
 
-| Command | Probe behaviour |
+### Design decisions
+
+| ADR | Decision | Status |
+| --- | --- | --- |
+| [001](docs/adr-001.md) | URI resource boundary, PyAV and native ALSA | Implemented |
+| [002](docs/adr-002.md) | Hybrid queue ownership and independent renderer/controller | Implemented |
+| [003](docs/adr-003.md) | Source ownership and exclusive audio output | Implemented; ongoing takeover testing |
+| [004](docs/adr-004.md) | Optional shared DSP profiles | Implemented; automated validation complete |
+
+## Implementation and roadmap
+
+| Area | Current status |
 | --- | --- |
-| `queue` | Print the latest main queue in server play order. Autoplay extras are counted separately. |
-| `titles` | Fetch artist and title for the first 30 rows, cached for this run. Repeat to retry missing titles. |
-| `refresh` | Request queue and active renderer state again. |
-| `quit` | Close only the controller. Restart manually after disconnect or expiry. |
+| Qobuz renderer | Native playback, pause, seek, skip and signed URL renewal. Tested on the Pi. |
+| Qobuz controller | Full main queue visibility, live reorder synchronisation, track metadata and play/pause/next/previous. Tested with the official app. |
+| Integrated lifecycle | One launcher, shared identity, separate tokens, controller reconnect and shutdown. Working integrated MVP; exercise reconnect and account changes over time. |
+| Gapless | Compatible tracks share the open ALSA handle; live playback and byte comparisons validated. Continue testing unusual albums and queue edits. |
+| Radio | Six configurable presets; selectable live source. Manual switching and initial automatic takeover tested. |
+| DSP | Native-rate shelf and peak filters, profile selection, preamp and live fades. Automated frequency-response and PCM tests passed; confirm Pi performance and listening behaviour. |
+| Local files | PyAV file decoding and seeking tested. A browsable local source, its own queue and controller are still to be implemented. |
+| Unified state and events | Planned. Consolidate active source, metadata, playback status, position, queue, audio format and DSP state. |
+| Control endpoints | Console implemented. Stream Deck, IR receiver and web/API endpoints planned. |
+| Audio observers | Planned. Add non-blocking PCM observation for spectrum visualisation, without degrading the playback path. |
+| Deployment | Experimental branch and launchers. Service configuration, packaging, long-running resilience and observability remain. |
 
-For transport tests, lower the amplifier volume, verify the active output
-on the phone, then restart with `sh controller.sh --device-info --control`. Commands
-affect the account's **currently active renderer**, which can change during
-the test. Try `pause`, `play`, `next` and `prev` one at a time. Wait for
-each reported change before the next command. The probe never selects a
-speaker, edits the queue or changes volume.
+The next architectural step is the unified playback-state and command boundary.
+It will allow hardware and UI endpoints to work consistently across sources.
+Separate the Audiolab's external volume control from the digital audio path.
+The IR receiver and transmitter can share hardware while fulfilling different
+input and output roles.
 
-The field names in proxy 1.9.0 are provisional. This experiment interprets
-session tag 2 as the active renderer ID and renderer state tag 5 as the
-queue item ID. If the marker disagrees with the phone, stay in read-only
-mode. Skips require a matching item and versioned snapshot, stop at the
-queue boundary and do not implement repeat or autoplay. The live handshake
-and these interpretations still need checking on the account.
+## Run the MVP
 
-## Qobuz to ALSA
+Use Raspberry Pi OS, Git, uv, Python 3.10+ and libasound. The Python dependencies
+include PyAV, NumPy and SciPy. The optional FLAC reference decoder and byte-capture
+tests require the `flac` command; radio codec fixture tests use `ffmpeg`.
 
-This small player runs Qobuz Connect and audio output in one process.
-`qobuz.py` registers a Qobuz source with unmodified Qobuz Proxy 1.9.0.
-Under ADR-001, the source hands `audio/player.py` a `PlayableResource` containing
-the URI, metadata and playback capabilities. Qobuz owns URL renewal and the
-queue. PyAV opens the resource, and Loudness owns PCM output and timing.
-Only `audio/pyav_decoder.py` uses PyAV types.
-The silent probe remains available separately.
+```sh
+sudo apt install alsa-utils flac ffmpeg
+cd ~/src/loudness
+git fetch origin
+git switch experiment/dsp
+git pull --ff-only
+sh mvp.sh
+```
 
-**Lower the amplifier volume before pressing Play.** Output is fixed at full
-digital level. Loudness advertises device-controlled volume to Qobuz Connect.
-The upstream player ignores remote volume requests and reports 100%.
-Use the Audiolab for volume, even if the app still displays a slider.
+Stop other players or controllers that would compete for ALSA or the same
+speaker identity first. If a production `qobuz-proxy.service` is running,
+temporarily stop it with `sudo systemctl stop qobuz-proxy.service` and restore
+it after leaving Loudness.
 
-### Fixed volume and upgrades
+**Lower the amplifier volume before pressing Play.** Loudness advertises a
+fixed-volume endpoint (100% digital volume). Control listening volume at the
+amplifier even if the Qobuz app shows a slider.
 
-Set `audio_device` on the single speaker in `.probe/alsa.yaml`. The launcher
-creates that file from `alsa.example.yaml` on first run. Keep the existing
-speaker name, UUID, ports and quality. For example, the relevant fields are
+On the first run, sign in via the local web UI (default
+[http://streamer.local:18689/](http://streamer.local:18689/), substitute the Pi's
+address as needed). Select **Loudness ALSA** in the Qobuz app.
+The separate **Loudness Controller** also appears in the device picker;
+leave the audio renderer selected.
+
+Qobuz is the selected source at startup. Use the commands below in the same
+terminal. `quit` or Ctrl+C stops the application. In a non-interactive terminal
+the MVP runs without console input.
+
+### Configuration
+
+The launcher creates the writable files below from examples only when missing.
+Changes to example files do not overwrite the existing user configuration.
+Restart the MVP to reload edited YAML.
+
+| File | Description |
+| --- | --- |
+| `.probe/alsa.yaml` ([example](alsa.example.yaml)) | Single Qobuz speaker, name, UUID, quality, ports and hardware output |
+| `.probe/radio.yaml` ([example](radio.example.yaml)) | Radio station IDs, names, URLs and order |
+| `.probe/dsp.yaml` ([example](dsp.example.yaml)) | DSP profiles, selected profile and enabled-by-default flag |
+| `.probe/credentials.json` | Cached sign-in managed by qobuz-proxy |
+
+Use `aplay -l` to identify the USB DAC. Set the following fields on the
+configured speaker while preserving its identity and ports.
 
 ```yaml
-    backend: local
-    audio_device: "hw:Interface,0"
-    audio_fixed_volume: true
+backend: local
+audio_device: "hw:Interface,0"
+audio_fixed_volume: true
 ```
 
-Use `aplay -l` to identify the hardware. Only direct `hw:` outputs are accepted.
-Older configurations with `backend: stub` or `audio_device: loudness` still
-default to `hw:Interface,0`. The application translates them in memory and
-preserves the speaker identity. A device passed to `sh play.sh hw:USB,0`
-overrides the configured output for that run only.
+Only explicit `hw:` devices are accepted. To override the configured device for
+one run, use `sh mvp.sh hw:USB,0`. Older stub-probe configurations are translated
+in memory to preserve the existing speaker identity.
 
-While the ALSA app runs, `loudness_factory` replaces the factory reference
-in `qobuz_proxy.speaker`. Other devices delegate to the original factory.
-The override is restored on exit. This depends on upstream 1.9.0 internals.
-Review the version guard and run the protocol and PCM tests before upgrading.
-The silent probe keeps its own separate registration.
+Keep the credential cache, signed URLs and web/discovery ports private on a
+trusted LAN. The `.probe/` directory is ignored by Git. Use a clean shell
+without unrelated production Qobuz configuration overrides.
 
-### Run on Raspberry Pi OS
+### Console commands
 
-Use Git, uv, Python 3.10+ and libasound. uv installs PyAV. The `flac`
-executable is only needed for the optional reference path and capture tests.
-If the audio tools are missing, run `sudo apt install flac alsa-utils`.
-Check the USB card name with `aplay -l`. Close the silent probe first.
-If the production proxy is running, temporarily stop it to free the hardware.
+| Command | Action |
+| --- | --- |
+| `source` | Show selected source |
+| `radio` | List presets |
+| `radio lounge` | Switch to a radio preset |
+| `qobuz` | Stop radio and re-enable Qobuz playback |
+| `play` / `pause` | Play/pause the active source (radio pause stops the stream; play reopens it) |
+| `next` / `prev` | Navigate the Qobuz queue or cycle radio presets |
+| `queue` | Display the mirrored Qobuz queue in server play order |
+| `titles` | Resolve titles and artists for the first 30 queue rows; retry missing titles by repeating |
+| `refresh` | Request fresh Qobuz queue and renderer state |
+| `reconnect` | Close and recreate only the controller connection |
+| `dsp` | Display DSP state and available profiles |
+| `dsp on` / `dsp off` / `dsp toggle` | Enable, bypass or toggle the selected DSP profile |
+| `dsp <profile>` | Select and enable a named DSP profile |
+| `quit` | Shut down both controller and renderer and release audio |
 
-```sh
-cd ~/src/loudness
-git pull --ff-only
-sudo systemctl stop qobuz-proxy.service
-sh play.sh
+Qobuz transport commands target the account's active renderer. Confirm
+Loudness ALSA is selected in the Qobuz app before sending them.
+
+### Radio and source switching
+
+The following presets are preconfigured and editable in `.probe/radio.yaml`.
+
+| ID | Station |
+| --- | --- |
+| `lounge` | Pure Lounge |
+| `salad` | SomaFM Groove Salad |
+| `radiotrance` | Radio Club 80 Trance |
+| `lapfox` | LapFox Radio |
+| `bfm` | 95bFM Auckland |
+| `isekoi` | ISEKOI Radio — Chill Zone |
+
+Switching to radio stops Qobuz playback but keeps the Connect sessions and
+queue visibility. Pressing Play in the Qobuz app can reclaim the audio output
+when Loudness is still the active renderer on the same connection. The
+source manager rejects older queued playback events and waits for the old
+audio task to release ALSA. A renderer reconnect requires explicit `qobuz`
+selection before playing. The protocol does not carry the origin of a
+PLAYING instruction, so a late replay on the same connection remains an
+edge case for continued live testing.
+
+### DSP profiles
+
+The default is bit-perfect bypass. The supplied loudness filter is the current tuned profile.
+
+```yaml
+enabled: false
+profile: loudness
+profiles:
+  loudness:
+    preamp_db: -6.0
+    filters:
+      - type: low_shelf
+        frequency_hz: 160
+        gain_db: 6.0
+        slope: 0.5
+      - type: high_shelf
+        frequency_hz: 3500
+        gain_db: 1.0
+        slope: 0.5
 ```
 
-Check the output and decoder printed at startup. Select **Loudness ALSA** in Qobuz and play
-a lossless track. The launcher shares the silent probe's credential cache
-and ports, with separate settings in `.probe/alsa.yaml`. If necessary,
-sign in via [the local web UI](http://streamer.local:18689/).
-Look for the track title and native PCM format in the terminal. Compare
-the displayed rate with the DAC when changing from CD to hi-res audio.
+Additional profiles can cascade multiple `low_shelf`, `high_shelf` and
+`peak` filters (peaks accept `q`, shelves accept `slope`). Coefficients are
+computed at the source sample rate; frequency must be below Nyquist. The
+DSP stage performs float64 SOS filtering, rounds and saturates to the original
+PCM container, and preserves filter history across compatible gapless joins.
+Use sufficient negative preamp to limit clipping. Peak transients may still
+clip.
 
-Press Ctrl+C to exit. If you stopped the production service, restore it with
-`sudo systemctl start qobuz-proxy.service`.
+Changing profiles or enabling/disabling DSP crossfades over 20 ms without
+changing the PCM rate or format. The fully bypassed path forwards the original
+bytes without importing NumPy/SciPy or running filters. The first activation
+can take longer while the libraries load. A new PCM handle resets filter state.
+The profile applies equally to radio and Qobuz. Runtime toggles do not rewrite
+configuration; set `enabled: true` to enable it at startup.
 
-### Signal path and limitations
+### Gapless playback
 
-- PyAV decodes off the event loop. Each ALSA write finishes before the player
-  pulls the next PCM block. There is no unbounded queue. Network stalls can
-  delay cancellation until a blocking read returns.
-- FLAC uses packed integer samples at native rate with no DSP, gain or
-  resampling. 16-bit samples use S16_LE. PyAV puts 24-bit samples in the high
-  bits of S32_LE. A 32-bit container in the log is expected for 24-bit music.
-  Other codecs may require sample format conversion, e.g. planar float to S32.
-- The first successful write starts playback reporting. ALSA delay is deducted
-  from the position estimate. Pause closes the device. Seek and resume trim
-  decoded samples after a backwards seek. Where seeking fails, the decoder
-  can restart and discard earlier frames. An initial 401/403 triggers one
-  request for a fresh URL.
-- Qobuz is the only live source in this MVP. Local files are exercised by tests.
-  No playlist browser or spectrum yet. The integrated MVP adds radio and optional DSP.
+Qobuz Connect supplies the next item when available. Loudness starts decoding
+within the last six seconds of the current track (immediately if duration is
+unknown), retains about half a second of PCM and invalidates the preview if
+the queue changes. At decoder EOF, a ready next track with the same decoded
+rate, channel count and container format continues on the open ALSA handle
+without padding or crossfading audio between tracks.
 
-### Gapless experiment (PyAV)
+Missing, late, failed or incompatible next-track preparations fall back to
+normal track completion and may leave a gap. Manual skips interrupt playback.
+The track title can lead the actual audible transition by the buffered ALSA
+audio. Pause closes the device; seek and resume trim samples after seeking,
+with a decode-from-start fallback when necessary. Initial 401/403 failures
+request one fresh signed URL.
 
-Play a continuous album and let it advance naturally. Look for `Gapless: armed`,
-`Gapless: ready` and `Gapless: switching`. Qobuz Connect supplies the next item
-when available. Loudness starts decoding it within the last six seconds
-(immediately if duration is unknown), retaining roughly half a second of PCM.
-A queue edit discards the old preview.
+## Repository guide
 
-At decoder EOF, a ready preview with the same sample rate, channel count and
-PCM format continues on the open ALSA handle. There is no fade or silence
-insertion. Qobuz is notified at handoff, so the title can lead the audible
-change by the buffered audio. A missing, late, failed or incompatible preview
-uses normal track completion and may leave a gap. Manual skips still interrupt.
-The test compares two separate FLAC streams against their original continuous
-PCM on a virtual ALSA output. Listen on the DAC to check real-time behaviour.
+| Path | Responsibility |
+| --- | --- |
+| [`main.py`](main.py) | Application lifecycle, console, controller supervision |
+| [`qobuz.py`](qobuz.py) | Upstream renderer integration, Qobuz source, runtime adapters |
+| [`controller.py`](controller.py) | Independent Qobuz Connect controller and queue mirror |
+| [`sources.py`](sources.py) | Active source management and radio presets |
+| [`audio/player.py`](audio/player.py) | Resource playback, timing, cancellation and gapless preparation |
+| [`audio/pyav_decoder.py`](audio/pyav_decoder.py) | PyAV resource decoding and sample extraction |
+| [`audio/pcm.py`](audio/pcm.py) | Native ALSA output and format handling |
+| [`audio/dsp.py`](audio/dsp.py), [`audio/eq.py`](audio/eq.py) | Configurable DSP output stage and biquads |
+| [`docs/`](docs/) | Architectural decisions and individual experiments |
 
-For comparison, stop the player and run `LOUDNESS_DECODER=flac sh play.sh`
-to use the previous FLAC-only subprocess with the same output device.
-An ordinary `sh play.sh` selects PyAV again.
+The [standalone experiments](docs/experiments.md) remain available. Use
+`sh play.sh` for the original isolated renderer, `sh controller.sh --device-info`
+for the read-only independent controller, or `sh run.sh` for the silent URL
+probe. The isolated renderer does not include the integrated DSP or radio stage.
+To compare the reference FLAC decoder, use `LOUDNESS_DECODER=flac sh play.sh`.
 
-Run `uv run python -m unittest -v` to test both modes. With flac and libasound
-installed, the audio test serves generated FLAC over loopback and compares
-captured ALSA bytes to the original integers using a private file output.
-It checks both decoders and PyAV seeks on disk and over HTTP with and without
-byte ranges. It also exercises URL renewal and reopening without touching your DAC.
-The reference decoder and PCM writer are adapted from
-[djcult/qobuz-proxy](https://github.com/djcult/qobuz-proxy/tree/28547f6659e22298efc8e0c8150917a6f494c08e/qobuz_proxy/backends/alsa)
-under the [MIT licence](audio/LICENSE).
+## Validation and known limitations
 
-## Silent probe
+Run `uv run python -m unittest -v`. As of the current DSP MVP, the suite
+has 44 tests covering the upstream handoff, controller protocol, reconnect,
+queue updates, source takeover, radio codecs, decoder/ALSA sample integrity,
+seeking, gapless joins, fixed volume and DSP responses and bypass. Tests
+use simulated servers and a private virtual ALSA file output; no Qobuz account
+or physical DAC is required. Byte comparisons cover 16/24-bit FLAC at
+44.1, 48, 88.2, 96, 176.4 and 192 kHz.
 
-This silent probe tests whether an independent application can receive a resolved
-Qobuz Connect stream URL using unmodified [Qobuz Proxy](https://github.com/leolobato/qobuz-proxy).
-Loudness registers its backend under the existing `stub` name, creates
-`QobuzProxy` itself and passes that instance to `ProbeAdapter`. Upstream still
-runs authentication, discovery, Connect and shutdown. The adapter looks up the
-current probe speaker on each command because login and configuration changes
-can replace it. Session release and URL refresh use private upstream attributes.
-The upstream dependency is pinned to commit `9d04c29` (1.9.0).
+Further live checks are necessary for long-running controller sessions, takeover
+after reconnection, all radio station formats, DSP cost and toggle behaviour
+on the Pi. The controller join currently needs device information, causing
+a second visible device; we have yet to establish whether it can be hidden.
+Qobuz queue mirrors require confirmed versions and item IDs for navigation;
+repeat/autoplay-specific skips are not implemented. Radio streams are not
+seekable; recovery from a failed stream requires play or selecting the preset
+again. Blocking native calls can delay source switching until they return.
+Unsupported native formats fail rather than introducing software resampling.
 
-### Try the silent probe on the Pi
-
-With Git, uv and Python 3.10+ available, run in an interactive terminal:
-
-```sh
-git clone https://github.com/djcult/loudness.git
-cd loudness
-sh run.sh
-```
-
-1. On your trusted LAN, open [the probe web UI](http://streamer.local:18689/) and sign in to Qobuz. Substitute the Pi's IP if needed.
-2. Select **Loudness Probe** in the Qobuz app and press Play. The terminal should show the artist, title, track ID and full signed URL.
-3. Type `status` twice a few seconds apart. Check the advancing clock. Pause, seek and resume in the app and watch the terminal.
-4. Play an album and type `next`. Reorder or remove the next track in the app and check again. Look for `set_next_track` and `clear_next_track` with the current position in milliseconds.
-5. Type `nearend` and let the clock run. With an armed track, look for `gapless` and check the app switches titles. Otherwise the upstream player handles ordinary completion.
-6. Type `release` to simulate radio taking over. Check for an idle speaker, then reselect **Loudness Probe** in Qobuz and play another track.
-7. Switch back to your normal speaker and press Ctrl+C when finished.
-
-### Probe terminal commands
-
-Enter one command per line. The commands require exactly one active probe speaker.
-
-| Command | Effect |
-|---|---|
-| `status` | Show upstream and backend state, elapsed time, buffering, current metadata and quality IDs. |
-| `next` | Inspect the prepared track and queue item ID without skipping. |
-| `nearend` | Move the simulated clock to five seconds before the end, preserving pause and buffering. |
-| `end` | Complete a playing track immediately, including any prepared transition. |
-| `buffer` | Toggle low buffer status and freeze or unfreeze the clock. A paused track stays paused. |
-| `error` | Inject a decoder failure, discard the prepared track and report an error upstream. Select another track to recover. |
-| `refresh` | Ask for a fresh URL and display it without restarting playback. Compare the URL IDs to see whether it changed. |
-| `release` | Release the Connect session and clear the silent transport. No radio audio starts. |
-
-The clock uses monotonic time. A track with unknown duration needs `end` to finish.
-The probe simulates gapless callbacks without downloading the next track. It cannot
-measure physical continuity, DAC timing, URL validity or decoded sample accuracy.
-A real engine must also cancel pending starts and reject revoked sessions.
-
-The requested quality is the current upstream ceiling. The resolved quality
-comes from cached Qobuz metadata. IDs are 5 (MP3), 6 (CD), 7 (up to 96 kHz)
-and 27 (up to 192 kHz). Try changing quality in the app during a track and
-compare these IDs with the sample rate and bit depth supplied at handoff.
-A question mark means the corresponding information was unavailable.
-
-**Live tests can affect listening history.** The probe never opens ALSA or
-fetches audio, but upstream reports plays and can advance through an album.
-Selecting the probe can move the active session away from your normal speaker.
-
-Keep the signed URL private. The probe hides it when stdout is redirected.
-Use a terminal without session logging. The upstream web UI listens on port
-18689 and the speaker uses 18690. Keep these ports on your trusted LAN.
-The launcher copies the example config once and keeps the writable config
-and credential cache in the ignored `.probe/` directory. Use a clean shell
-without production Qobuz environment overrides.
-
-### Offline probe integration tests
-
-```sh
-uv run python -m unittest -v
-```
-
-After dependency installation this needs no account or DAC. It uses upstream
-configuration, speaker configuration translation, backend factory, queue
-and player with a simulated metadata service. It checks that the exact URL
-reaches terminal output and stays out of redirected output.
-
-The second test simulates selection, URL refresh, release, a delayed Play
-and fresh selection using the upstream command handler. Discovery and WebSocket
-network startup, metadata responses and listening reports are mocked.
-
-The transport tests exercise a controllable clock and a real timer, including
-pause, seek, buffering, stale timer cancellation, unknown durations, error
-recovery, queue replacement, gapless callbacks and ordinary completion.
-Run the suite before changing the upstream pin and repeat the Pi checks after
-an upgrade. Only the live checks exercise cloud discovery and app behaviour.
+The reference decoder, PCM writer and original shelf EQ implementation are
+adapted from [djcult/qobuz-proxy](https://github.com/djcult/qobuz-proxy) under
+the [MIT licence](audio/LICENSE).
