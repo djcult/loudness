@@ -2,15 +2,47 @@
 
 import asyncio
 from collections import OrderedDict
+from dataclasses import dataclass
+import math
+from pathlib import Path
 from io import BytesIO
 import logging
 
 import aiohttp
+import yaml
 
 log = logging.getLogger("loudness.streamdeck")
 MAX_ARTWORK_BYTES = 4_000_000
 MAX_ARTWORK_PIXELS = 16_000_000
 FPS = 12
+
+
+@dataclass(frozen=True)
+class StreamDeckSettings:
+    scroll_start_hold_seconds: float = 2.5
+    scroll_end_hold_seconds: float = 3.0
+
+
+def load_streamdeck_settings(path=None):
+    defaults = StreamDeckSettings()
+    if path is None:
+        return defaults
+    with Path(path).open() as file:
+        data = yaml.safe_load(file)
+    if not isinstance(data, dict):
+        raise ValueError("Stream Deck configuration must be a mapping")
+
+    def seconds(name, default):
+        value = data.get(name, default)
+        if (isinstance(value, bool) or not isinstance(value, (int, float))
+                or not math.isfinite(value) or not 0 <= value <= 60):
+            raise ValueError(f"{name} must be a number between 0 and 60")
+        return float(value)
+
+    return StreamDeckSettings(
+        seconds("scroll_start_hold_seconds", defaults.scroll_start_hold_seconds),
+        seconds("scroll_end_hold_seconds", defaults.scroll_end_hold_seconds),
+    )
 
 
 async def native_call(fn, *args):
@@ -53,7 +85,8 @@ async def download_artwork(http, url):
 
 
 class DeckOutput:
-    def __init__(self):
+    def __init__(self, config_path=None):
+        self.config_path = config_path
         self.deck = None
         self.previous = [None] * 15
         self.renderer = None
@@ -62,6 +95,7 @@ class DeckOutput:
         from StreamDeck.DeviceManager import DeviceManager
         from StreamDeck.ImageHelpers import PILHelper
         from now_playing import NowPlayingRenderer
+        settings = load_streamdeck_settings(self.config_path)
         decks = DeviceManager().enumerate()
         deck = next((d for d in decks if d.key_count() == 15
                      and d.key_layout() == (3, 5)), None)
@@ -70,7 +104,10 @@ class DeckOutput:
         deck.open()
         self.deck = deck
         self.to_native = PILHelper.to_native_format
-        self.renderer = NowPlayingRenderer(deck.key_image_format()["size"])
+        self.renderer = NowPlayingRenderer(
+            deck.key_image_format()["size"],
+            start_hold=settings.scroll_start_hold_seconds,
+            end_hold=settings.scroll_end_hold_seconds)
         deck.reset()
         deck.set_brightness(50)
 
@@ -94,9 +131,9 @@ class DeckOutput:
                 self.deck = None
 
 
-async def run_streamdeck(player, output=None):
+async def run_streamdeck(player, output=None, config_path=None):
     """Consume latest snapshots at a display cadence; audio never waits for USB."""
-    output = output if output is not None else DeckOutput()
+    output = output if output is not None else DeckOutput(config_path)
     artwork_task = None
     cache = OrderedDict()
     artwork = None

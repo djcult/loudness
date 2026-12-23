@@ -45,7 +45,7 @@ class IntegratedTest(unittest.IsolatedAsyncioTestCase):
         display_started = asyncio.Event()
         display_stopped = asyncio.Event()
 
-        async def display(player):
+        async def display(player, config_path=None):
             try:
                 display_started.set()
                 await asyncio.Future()

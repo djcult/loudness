@@ -215,7 +215,14 @@ When playback stops and metadata is absent the display clears.
 Image download/decode and HID rendering are independent of PCM playback.
 A failed or absent device leaves playback running; restart to retry.
 Use the existing udev permissions for the Stream Deck.
-The brightness is 50%, scroll target 12 FPS with a 2.5-second hold at each end.
+The brightness is 50%, scroll target 12 FPS. The launcher creates
+`.probe/streamdeck.yaml` if missing; change the pauses and restart:
+
+```yaml
+scroll_start_hold_seconds: 2.5
+scroll_end_hold_seconds: 3.0
+```
+
 Automated tests use Pillow and a simulated device; run
 `uv run --extra streamdeck python -m unittest -v` to include the rendering tests.
 
@@ -229,6 +236,7 @@ Restart the MVP to reload edited YAML.
 | --- | --- |
 | `.probe/alsa.yaml` ([example](alsa.example.yaml)) | Single Qobuz speaker, name, UUID, quality, ports and hardware output |
 | `.probe/radio.yaml` ([example](radio.example.yaml)) | Radio station IDs, names, URLs and order |
+| `.probe/streamdeck.yaml` ([example](streamdeck.example.yaml)) | Optional display marquee pause settings |
 | `.probe/dsp.yaml` ([example](dsp.example.yaml)) | DSP profiles, selected profile and enabled-by-default flag |
 | `.probe/credentials.json` | Cached sign-in managed by qobuz-proxy |
 

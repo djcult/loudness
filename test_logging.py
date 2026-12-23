@@ -31,7 +31,7 @@ for name in ('qobuz_proxy', 'qobuz_proxy.playback.player', 'loudness', 'audio.pl
         root = Path(__file__).parent
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)
-            for name in ("mvp.sh", "alsa.example.yaml", "radio.example.yaml", "dsp.example.yaml"):
+            for name in ("mvp.sh", "alsa.example.yaml", "radio.example.yaml", "dsp.example.yaml", "streamdeck.example.yaml"):
                 shutil.copy(root / name, path / name)
             fake_uv = path / "uv"
             fake_uv.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
@@ -46,6 +46,9 @@ for name in ('qobuz_proxy', 'qobuz_proxy.playback.player', 'loudness', 'audio.pl
                     self.assertIn("--quiet-qobuz", output)
                     if "--streamdeck" in args:
                         self.assertEqual(output[output.index("--extra") + 1], "streamdeck")
+                        self.assertTrue((path / ".probe/streamdeck.yaml").is_file())
+                        self.assertEqual(output[output.index("--streamdeck-config") + 1],
+                                         str(path / ".probe/streamdeck.yaml"))
                     else:
                         self.assertNotIn("--extra", output)
                     if "hw:USB,0" in args:

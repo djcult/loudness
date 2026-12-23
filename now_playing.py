@@ -9,7 +9,8 @@ COLUMNS, ROWS, GAP = 5, 3, 30
 FONT = "DejaVuSans-Bold.ttf"
 CJK_FONT = "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"
 log = logging.getLogger("loudness.streamdeck")
-HOLD_SECONDS = 2.5
+START_HOLD_SECONDS = 2.5
+END_HOLD_SECONDS = 3.0
 SCROLL_SPEED = 48.0  # virtual canvas pixels per second
 
 
@@ -25,12 +26,13 @@ def slice_tiles(canvas, key_size, gap=GAP):
             for row in range(ROWS) for col in range(COLUMNS)]
 
 
-def marquee_offset(overflow, elapsed, speed=SCROLL_SPEED, hold=HOLD_SECONDS):
+def marquee_offset(overflow, elapsed, speed=SCROLL_SPEED,
+                   start_hold=START_HOLD_SECONDS, end_hold=END_HOLD_SECONDS):
     if overflow <= 0:
         return 0
     travel = overflow / speed
-    phase = max(0, elapsed) % (2 * hold + travel)
-    return min(overflow, max(0, int((phase - hold) * speed)))
+    phase = max(0, elapsed) % (start_hold + travel + end_hold)
+    return min(overflow, max(0, int((phase - start_hold) * speed)))
 
 
 def needs_cjk_font(title):
@@ -44,9 +46,12 @@ def needs_cjk_font(title):
 class NowPlayingRenderer:
     """Build a gap-aware cover mosaic and a continuous bottom-row title."""
 
-    def __init__(self, key_size, gap=GAP):
+    def __init__(self, key_size, gap=GAP, start_hold=START_HOLD_SECONDS,
+                 end_hold=END_HOLD_SECONDS):
         self.key_size = key_size
         self.gap = gap
+        self.start_hold = start_hold
+        self.end_hold = end_hold
         w, h = key_size
         self.width = canvas_size(key_size, gap)[0]
         self.height = h
@@ -107,7 +112,8 @@ class NowPlayingRenderer:
         mask = self._text
         viewport = self.width - 2 * self.padding
         overflow = max(0, mask.width - viewport) if mask else 0
-        offset = marquee_offset(overflow, elapsed)
+        offset = marquee_offset(overflow, elapsed, start_hold=self.start_hold,
+                                end_hold=self.end_hold)
         if self._last == offset:
             return None
         self._last = offset

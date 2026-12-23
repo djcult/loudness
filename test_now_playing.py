@@ -2,6 +2,8 @@ import asyncio
 from contextlib import asynccontextmanager
 import importlib.util
 import unittest
+import tempfile
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 from control_model import PlayerState, SourceState, Status, Track
@@ -103,10 +105,32 @@ class MarqueeTest(unittest.TestCase):
 
     def test_pause_at_both_ends(self):
         from now_playing import marquee_offset
-        self.assertEqual(marquee_offset(100, 1, speed=50, hold=2), 0)
-        self.assertEqual(marquee_offset(100, 3, speed=50, hold=2), 50)
-        self.assertEqual(marquee_offset(100, 5, speed=50, hold=2), 100)
-        self.assertEqual(marquee_offset(100, 6, speed=50, hold=2), 0)
+        self.assertEqual(marquee_offset(100, 1, speed=50, start_hold=2, end_hold=2), 0)
+        self.assertEqual(marquee_offset(100, 3, speed=50, start_hold=2, end_hold=2), 50)
+        self.assertEqual(marquee_offset(100, 5, speed=50, start_hold=2, end_hold=2), 100)
+        self.assertEqual(marquee_offset(100, 6, speed=50, start_hold=2, end_hold=2), 0)
+
+    def test_configured_end_hold(self):
+        from now_playing import marquee_offset, NowPlayingRenderer
+        from streamdeck_endpoint import load_streamdeck_settings
+        settings = load_streamdeck_settings()
+        self.assertEqual(settings.scroll_end_hold_seconds, 3.0)
+        self.assertEqual(marquee_offset(96, 7.49), 96)
+        self.assertEqual(marquee_offset(96, 7.5), 0)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "streamdeck.yaml"
+            path.write_text("scroll_start_hold_seconds: 1\nscroll_end_hold_seconds: 5\n")
+            settings = load_streamdeck_settings(path)
+            renderer = NowPlayingRenderer((72, 72), start_hold=settings.scroll_start_hold_seconds,
+                                          end_hold=settings.scroll_end_hold_seconds)
+            self.assertEqual(marquee_offset(96, 7.99, start_hold=renderer.start_hold,
+                                            end_hold=renderer.end_hold), 96)
+            self.assertEqual(marquee_offset(96, 8, start_hold=renderer.start_hold,
+                                            end_hold=renderer.end_hold), 0)
+            for bad in ("-1", ".nan", "true", "'four'"):
+                path.write_text("scroll_end_hold_seconds: " + bad)
+                with self.assertRaises(ValueError):
+                    load_streamdeck_settings(path)
 
     def test_changed_tiles_only_sent(self):
         from PIL import Image

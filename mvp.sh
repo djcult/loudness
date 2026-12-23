@@ -22,7 +22,11 @@ case "${1-}" in
 esac
 for arg in "$@"; do
     if [ "$arg" = "--streamdeck" ]; then
-        exec uv run --extra streamdeck python main.py --config "$config" --radio "$radio" --dsp "$dsp" --decoder "${LOUDNESS_DECODER:-pyav}" "$@"
+        streamdeck="$QOBUZPROXY_DATA_DIR/streamdeck.yaml"
+        if [ ! -e "$streamdeck" ]; then
+            cp streamdeck.example.yaml "$streamdeck"
+        fi
+        exec uv run --extra streamdeck python main.py --config "$config" --radio "$radio" --dsp "$dsp" --streamdeck-config "$streamdeck" --decoder "${LOUDNESS_DECODER:-pyav}" "$@"
     fi
 done
 exec uv run python main.py --config "$config" --radio "$radio" --dsp "$dsp" --decoder "${LOUDNESS_DECODER:-pyav}" "$@"
