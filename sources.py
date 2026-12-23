@@ -25,7 +25,15 @@ def load_stations(path: Path):
         url = station["url"]
         if urlsplit(url).scheme not in ("http", "https") or not urlsplit(url).hostname:
             raise ValueError(f"Invalid HTTP(S) URL for {key}")
-        resources[key] = PlayableResource(url, title=station["name"], seekable=False, is_live=True)
+        image_url = station.get("image_url")
+        if image_url is None:
+            image_url = ""
+        if (not isinstance(image_url, str) or (image_url and
+                (not image_url.startswith(("http://", "https://"))
+                 or not urlsplit(image_url).hostname))):
+            raise ValueError(f"Invalid HTTP(S) image_url for {key}")
+        resources[key] = PlayableResource(url, title=station["name"], seekable=False,
+                                          is_live=True, artwork_url=image_url)
     return resources
 
 

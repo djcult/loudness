@@ -27,7 +27,8 @@ class PlayerControlTest(unittest.IsolatedAsyncioTestCase):
         audio = Mock(play=stream, position_ms=1200, decoder="pyav", audio_format=self.fmt)
         self.backend = QobuzSource("test", audio, None)
         self.manager = SourceManager(Mock(), {
-            "a": PlayableResource("https://example.invalid/private-radio", title="A"),
+            "a": PlayableResource("https://example.invalid/private-radio", title="A",
+                                  artwork_url="https://example.invalid/logo.png"),
             "b": PlayableResource("https://example.invalid/b", title="B"),
         }, self.backend.stop, lambda: self.session)
         self.backend.allowed = self.manager.qobuz_allowed
@@ -75,6 +76,8 @@ class PlayerControlTest(unittest.IsolatedAsyncioTestCase):
         state = self.player.get_state().active
         self.assertEqual(state.status, Status.PLAYING)
         self.assertEqual(state.track.title, "A")
+        self.assertEqual(state.track.artwork_url, "https://example.invalid/logo.png")
+        self.assertEqual(state.queue[0].track, state.track)
         self.assertIsNone(state.position_ms)
         self.assertEqual(state.audio_format.sample_rate, 48000)
         self.assertNotIn("private-radio", repr(state))
@@ -82,6 +85,7 @@ class PlayerControlTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse((await self.player.seek(100)).accepted)
         await terminal.command("next")
         self.assertEqual(self.player.get_state().active.current_item_id, "b")
+        self.assertEqual(self.player.get_state().active.track.artwork_url, "")
         await terminal.command("pause")
         self.assertEqual(self.player.get_state().active.status, Status.PAUSED)
         self.assertIsNone(self.player.get_state().active.audio_format)

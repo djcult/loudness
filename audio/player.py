@@ -28,6 +28,7 @@ class PlayableResource:
     duration_ms: int = 0
     seekable: bool = True
     is_live: bool = False
+    artwork_url: str = field(default="", repr=False)
 
 
 class AudioPlayer:

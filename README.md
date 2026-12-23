@@ -136,7 +136,7 @@ diagnostic option. PyAV is the default, and radio always uses PyAV.
 | Qobuz controller | Full main queue visibility, live reorder synchronisation, track metadata and play/pause/next/previous. Tested with the official app. |
 | Integrated lifecycle | One launcher, identity, token and WebSocket; upstream reconnect and shutdown. Exercise integrated reconnect and account changes over time. |
 | Gapless | Compatible tracks share the open ALSA handle; live playback and byte comparisons validated. Continue testing unusual albums and queue edits. |
-| Radio | Six configurable presets; selectable live source. Manual switching and initial automatic takeover tested. |
+| Radio | Eight configurable presets; selectable live source. Manual switching and initial automatic takeover tested. |
 | DSP | Native-rate shelf and peak filters, profile selection, preamp and live fades. Automated frequency-response and PCM tests passed; confirm Pi performance and listening behaviour. |
 | Local files | PyAV file decoding and seeking tested. A browsable local source, its own queue and controller are still to be implemented. |
 | Unified state and events | Internal Python facade, source adapters, capability-aware commands, immutable snapshots and latest-state subscriptions implemented. |
@@ -209,7 +209,9 @@ titles use Noto Sans CJK JP Bold when installed; Latin titles retain DejaVu
 Sans Bold. Short titles are static, longer titles
 scroll continuously with a pause at the start and end. No key callbacks,
 playback controls, artist, album or technical metadata are rendered.
-A radio station without artwork uses a dark background and the station name.
+Radio presets with an optional `image_url` use the same artwork path and cache
+as Qobuz, with the station name in place of the title. Missing or failed artwork
+uses a dark background and the station name.
 When playback stops and metadata is absent the display clears.
 
 Image download/decode and HID rendering are independent of PCM playback.
@@ -243,7 +245,7 @@ Restart the MVP to reload edited YAML.
 | File | Description |
 | --- | --- |
 | `config/alsa.yaml` ([example](config.example/alsa.yaml)) | Single Qobuz speaker, name, UUID, quality, ports and hardware output |
-| `config/radio.yaml` ([example](config.example/radio.yaml)) | Radio station IDs, names, URLs and order |
+| `config/radio.yaml` ([example](config.example/radio.yaml)) | Radio station IDs, names, stream URLs, optional image URLs and order |
 | `config/streamdeck.yaml` ([example](config.example/streamdeck.yaml)) | Optional display marquee pause settings |
 | `config/dsp.yaml` ([example](config.example/dsp.yaml)) | DSP profiles, selected profile and enabled-by-default flag |
 | `~/.local/state/loudness/credentials.json` | Cached sign-in managed by qobuz-proxy (uses `$XDG_STATE_HOME/loudness` if set) |
@@ -345,6 +347,35 @@ The following presets are preconfigured and editable in `config/radio.yaml`.
 | `lapfox` | LapFox Radio |
 | `bfm` | 95bFM Auckland |
 | `isekoi` | ISEKOI Radio — Chill Zone |
+| `nts1` | NTS 1 |
+| `nts2` | NTS 2 |
+
+The example includes raster station logos. An optional `image_url` is a direct
+HTTP(S) PNG/JPEG or other Pillow-supported raster image URL, not a web page or
+SVG. Omit it, set it to `null`, or use an empty string for no artwork. The same
+crop-to-fill display as Qobuz applies, so parts of a square logo may be cropped.
+Both NTS channels use the shared NTS logo; their stream URLs are from
+[NTS support](https://ntslive.freshdesk.com/support/solutions/articles/77000587257-tunein).
+Logo sources: Audiophile.fm (Pure Lounge and Radio Club 80), SomaFM and LapFox
+Radio (official sites), radio.net (95bFM), TuneIn (ISEKOI), and Wikimedia Commons
+(NTS). Remote images may change or become unavailable.
+
+Existing local configuration is **not** overwritten by a Git pull or launcher.
+From the repository root, preview and then apply the optional migration:
+
+```sh
+uv run python scripts/update_radio_presets.py
+uv run python scripts/update_radio_presets.py --apply
+```
+
+The migration adds artwork only to existing preset IDs whose stream URL matches
+the example and whose `image_url` key is absent. It appends missing NTS presets
+without changing existing names, URLs, order, custom stations or explicit artwork
+settings. It does not re-add deleted non-NTS presets. Applying creates a unique
+byte-for-byte `config/radio.yaml.bak` backup (numbered if needed), writes YAML
+atomically, and may reformat YAML or remove comments from the updated file. It
+does nothing when already up to date. Restart Loudness to see the changes.
+Pass a different YAML path as a positional argument if needed.
 
 Switching to radio stops Qobuz playback but keeps the Connect sessions and
 queue visibility. Pressing Play in the Qobuz app can reclaim the audio output

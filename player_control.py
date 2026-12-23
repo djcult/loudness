@@ -54,7 +54,7 @@ class RadioMediaSource:
 
     def snapshot(self):
         m = self.manager
-        items = tuple(QueueItem(key, Track(key, resource.title))
+        items = tuple(QueueItem(key, Track(key, resource.title, artwork_url=resource.artwork_url))
                       for key, resource in m.stations.items())
         track = next((item.track for item in items if item.id == m.station), None)
         fmt = m.radio_player.audio_format if m.radio_status is Status.PLAYING else None

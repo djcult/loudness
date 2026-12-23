@@ -193,14 +193,21 @@ class EndpointTest(unittest.IsolatedAsyncioTestCase):
         first_started = asyncio.Event()
         first_cancelled = asyncio.Event()
         artwork = object()
+        station_artwork = object()
+        downloads = []
 
         async def download(http, url):
+            downloads.append(url)
             if url == "https://old":
                 first_started.set()
                 try:
                     await asyncio.Future()
                 finally:
                     first_cancelled.set()
+            if url == "https://station":
+                return station_artwork
+            if url == "https://missing":
+                return None
             return artwork
 
         async def until(predicate):
@@ -218,6 +225,21 @@ class EndpointTest(unittest.IsolatedAsyncioTestCase):
                 await until(lambda: any(c.args[:2] == ("Second", artwork)
                                         for c in output.show.call_args_list))
                 self.assertTrue(first_cancelled.is_set())
+                # Radio uses the same download and cache path as Qobuz.
+                player.publish(state("Groove Salad", "https://new", source="radio"))
+                await until(lambda: any(c.args[:2] == ("Groove Salad", artwork)
+                                        for c in output.show.call_args_list))
+                player.publish(state("NTS 1", "https://station", source="radio"))
+                await until(lambda: any(c.args[:2] == ("NTS 1", station_artwork)
+                                        for c in output.show.call_args_list))
+                player.publish(state("NTS 2", "https://station", source="radio"))
+                await until(lambda: any(c.args[:2] == ("NTS 2", station_artwork)
+                                        for c in output.show.call_args_list))
+                self.assertEqual(downloads.count("https://station"), 1)
+                player.publish(state("Unavailable artwork", "https://missing", source="radio"))
+                await until(lambda: "https://missing" in downloads)
+                await until(lambda: any(c.args[:2] == ("Unavailable artwork", None)
+                                        for c in output.show.call_args_list))
                 player.publish(state("Pure Lounge", source="radio"))
                 await until(lambda: any(c.args[:2] == ("Pure Lounge", None)
                                         for c in output.show.call_args_list))
