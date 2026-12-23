@@ -1,4 +1,6 @@
 import asyncio
+import io
+from contextlib import redirect_stdout
 from pathlib import Path
 import sys
 import unittest
@@ -7,6 +9,7 @@ from unittest.mock import AsyncMock, Mock, patch
 from audio.dsp import Band, DspOutput, DspSettings, Profile, load_dsp
 from audio.pcm import AlsaError, PcmFormat
 from sources import SourceManager
+from console import Console
 from player_control import PlayerController, QobuzMediaSource
 
 
@@ -197,3 +200,29 @@ class DspRoutingTest(unittest.IsolatedAsyncioTestCase):
         await player.toggle_dsp()
         self.assertIsNone(settings.active)
         command.assert_not_awaited()
+
+
+    async def test_console_requires_named_profile_or_off(self):
+        settings = load_dsp(Path(__file__).with_name("dsp.example.yaml"))
+        settings.profiles["other"] = Profile(-3, ())
+        manager = SourceManager(Mock(), {}, AsyncMock(), dsp=settings)
+        service = Mock(get_controller=Mock(return_value=None), transport=AsyncMock())
+        player = PlayerController(manager, QobuzMediaSource(manager, service, lambda: None))
+        console = Console(player)
+        with redirect_stdout(io.StringIO()) as output:
+            await console.command("dsp")
+            self.assertIn("off (bit-perfect bypass)", output.getvalue())
+            for invalid in ("dsp on", "dsp toggle", "dsp unknown"):
+                await console.command(invalid)
+                self.assertIsNone(settings.active)
+            await console.command("dsp other")
+            self.assertEqual(settings.active, "other")
+            manager.active = "radio"
+            await console.command("dsp loudness")
+            self.assertEqual(settings.active, "loudness")
+            await console.command("dsp toggle")
+            self.assertEqual(settings.active, "loudness")
+            await console.command("dsp off")
+            self.assertIsNone(settings.active)
+            self.assertIn("Use dsp <profile> or dsp off", output.getvalue())
+        service.transport.assert_not_awaited()

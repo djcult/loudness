@@ -51,12 +51,14 @@ class Console:
             result = await self.player.select_source("radio", line.split(maxsplit=1)[1])
         elif line.startswith("dsp "):
             value = line.split(maxsplit=1)[1]
-            if value in ("on", "off"):
-                result = await self.player.set_dsp(enabled=value == "on")
-            elif value == "toggle":
-                result = await self.player.toggle_dsp()
-            else:
+            if value == "off":
+                result = await self.player.set_dsp(enabled=False)
+            elif value in state.dsp_profiles:
                 result = await self.player.set_dsp(profile=value)
+            else:
+                print("Use dsp <profile> or dsp off. Available profiles:",
+                      ", ".join(state.dsp_profiles))
+                return
         elif line.startswith("seek "):
             try:
                 position = int(line.split(maxsplit=1)[1])
@@ -68,7 +70,7 @@ class Console:
             try:
                 action = Action(line)
             except ValueError:
-                print("Commands: state, source, qobuz, radio, queue, play, pause, next, prev, seek <ms>, dsp, titles, refresh, session-check, quit.")
+                print("Commands: state, source, qobuz, radio, queue, play, pause, next, prev, seek <ms>, dsp, dsp <profile|off>, titles, refresh, session-check, quit.")
                 return
             result = await self.player.execute(action)
         if result.message:

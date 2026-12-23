@@ -41,21 +41,6 @@ class DspSettings:
     def active(self):
         return self.selected if self.enabled else None
 
-    def command(self, line):
-        value = line.removeprefix("dsp").strip()
-        if value == "on":
-            self.enabled = True
-        elif value == "off":
-            self.enabled = False
-        elif value == "toggle":
-            self.enabled = not self.enabled
-        elif value in self.profiles:
-            self.selected = value
-            self.enabled = True
-        elif value:
-            print("Use dsp on, off, toggle or a profile name.")
-        print(f"DSP: {self.active or 'off (bit-perfect bypass)'} · profiles: {', '.join(self.profiles)}")
-
 
 def load_dsp(path: Path):
     data = yaml.safe_load(path.read_text())

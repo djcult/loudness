@@ -1,4 +1,4 @@
-# Default bypass keeps Qobuz PCM bit-perfect. Enable at runtime with dsp on.
+# Default bypass keeps Qobuz PCM bit-perfect. Enable at runtime with dsp loudness.
 enabled: false
 profile: loudness
 profiles:

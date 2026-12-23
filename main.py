@@ -82,7 +82,7 @@ async def run(args):
 
     player = PlayerController(sources, QobuzMediaSource(sources, service, backend))
     print("Sources: qobuz, radio <preset>, radio (list presets), source (current source), state.")
-    dsp.command("dsp")
+    await Console(player).command("dsp")
     with loudness_factory(app, args.device, args.decoder, sources), install_dual_role():
         await orchestrate(app, player, interactive=sys.stdin.isatty(), sources=sources)
 

@@ -124,8 +124,8 @@ diagnostic option. PyAV is the default, and radio always uses PyAV.
 | [002](docs/adr-002.md) | Hybrid queue ownership | Retained; connection design superseded by ADR-006 |
 | [003](docs/adr-003.md) | Source ownership and exclusive audio output | Implemented; ongoing takeover testing |
 | [004](docs/adr-004.md) | Optional shared DSP profiles | Implemented; automated validation complete |
-| [005](docs/adr-005.md) | Unified in-process player control and state | Implemented; live validation pending |
-| [006](docs/adr-006.md) | Single WebSocket, initial dual-role join | Implemented; standalone live test passed, integrated live test pending |
+| [005](docs/adr-005.md) | Unified in-process player control and state | Implemented; live Pi testing passed |
+| [006](docs/adr-006.md) | Single WebSocket, initial dual-role join | Implemented; standalone and integrated live Pi tests passed |
 
 ## Implementation and roadmap
 
@@ -244,8 +244,8 @@ without unrelated production Qobuz configuration overrides.
 | `refresh` | Request fresh Qobuz queue and renderer state |
 | `session-check` | Confirm the shared session and renderer activation without printing identifiers |
 | `dsp` | Display DSP state and available profiles |
-| `dsp on` / `dsp off` / `dsp toggle` | Enable, bypass or toggle the selected DSP profile |
-| `dsp <profile>` | Select and enable a named DSP profile |
+| `dsp off` | Disable DSP (bit-perfect bypass) |
+| `dsp <profile>` | Select and enable a named DSP profile (e.g. `dsp loudness`) |
 | `quit` | Shut down both controller and renderer and release audio |
 
 The facade requires a confirmed locally active Loudness renderer before sending
@@ -311,8 +311,10 @@ changing the PCM rate or format. The fully bypassed path forwards existing
 S32 bytes unchanged or left-aligns narrower samples by zero-padding, without
 importing NumPy/SciPy or running filters. The first activation can take longer
 while the libraries load. A new PCM handle resets filter state.
-The profile applies equally to radio and Qobuz. Runtime toggles do not rewrite
-configuration; set `enabled: true` to enable it at startup.
+The profile applies equally to radio and Qobuz. Use `dsp loudness` to enable
+it, `dsp off` to bypass and `dsp` to show status. Runtime changes do not rewrite
+configuration; `profile` selects the default profile at startup and
+`enabled: true` activates it immediately.
 
 ### Gapless playback
 
@@ -366,7 +368,7 @@ Further live checks are necessary for long-running controller sessions, takeover
 after reconnection, all radio station formats, DSP cost and toggle behaviour
 on the Pi. The user verified the batch dual-role approach in the standalone
 experiment, including app controls, controller controls, and app disconnect/reconnect;
-the integrated path needs the same checks.
+the user also confirmed the integrated validation passed.
 Qobuz queue mirrors require confirmed versions and item IDs for navigation;
 repeat/autoplay-specific skips are not implemented. Radio streams are not
 seekable; recovery from a failed stream requires play or selecting the preset
