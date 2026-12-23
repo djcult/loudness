@@ -1,4 +1,6 @@
 import asyncio
+import io
+from contextlib import redirect_stdout
 import time
 import unittest
 from types import SimpleNamespace
@@ -146,6 +148,36 @@ class IntegratedTest(unittest.IsolatedAsyncioTestCase):
                 finally:
                     task.cancel()
                     await asyncio.gather(task, return_exceptions=True)
+
+    async def test_session_check_compares_without_showing_ids(self):
+        requested = bytes(range(16))
+        handler = SimpleNamespace(_active=True)
+        manager = SimpleNamespace(_session_uuid=requested)
+        speaker = SimpleNamespace(_playback_handler=handler, _ws_manager=manager)
+        app = SimpleNamespace(_auth_state={"authenticated": True}, _api_client=identity(),
+                              _speakers=[speaker])
+        service = ControllerService(app, bytes(16))
+        reply = session().srvrCtrlSessionState
+        service.connection = (app._api_client, SimpleNamespace(session=reply), None)
+        for value, expected in ((requested, "MATCH"), (bytes(16), "DIFFERENT")):
+            reply.sessionUuid = value
+            with redirect_stdout(io.StringIO()) as output:
+                await service.command("session-check")
+            self.assertIn("Session comparison: " + expected, output.getvalue())
+            self.assertNotIn(requested.hex(), output.getvalue())
+        handler._active = False
+        with redirect_stdout(io.StringIO()) as output:
+            await service.command("session-check")
+        self.assertIn("Session comparison: unavailable", output.getvalue())
+        handler._active = True
+        reply.ClearField("sessionUuid")
+        with redirect_stdout(io.StringIO()) as output:
+            await service.command("session-check")
+        self.assertIn("Controller session UUID: unavailable", output.getvalue())
+        service.connection = None
+        with redirect_stdout(io.StringIO()) as output:
+            await service.command("session-check")
+        self.assertIn("Session comparison: unavailable", output.getvalue())
 
     async def test_quit_shuts_down_renderer_and_controller(self):
         stopped = asyncio.Event()

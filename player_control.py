@@ -177,7 +177,7 @@ class PlayerController:
     async def qobuz_diagnostic(self, command):
         # Source-specific maintenance is deliberately separate from the
         # common transport interface. Never route play/seek via diagnostics.
-        if command not in ("titles", "refresh", "reconnect"):
+        if command not in ("titles", "refresh", "reconnect", "session-check"):
             return CommandResult(False, "Unknown Qobuz diagnostic.")
         await self._qobuz.diagnostic(command)
         self._publish()

@@ -95,7 +95,7 @@ class ControllerService:
                     print("Hidden controller joined the active renderer session (no device info sent).")
                 if self.minimal_device:
                     print("Minimal controller joined (no type or audio capabilities sent).")
-                print("Controller ready. Commands: queue, titles, refresh, play, pause, next, prev, reconnect, quit.")
+                print("Controller ready. Commands: queue, titles, refresh, play, pause, next, prev, reconnect, session-check, quit.")
                 # Qobuz may disconnect at token expiry. Reconnect before expiry
                 # with a new token and a fresh mirror (no queued commands).
                 await asyncio.wait_for(receiver, max(1, token.exp_s - time.time() - 30))
@@ -160,7 +160,24 @@ class ControllerService:
         except Exception as exc:
             return CommandResult(False, f"Controller command failed ({type(exc).__name__}).")
 
+    def session_check(self):
+        renderer_uuid = active_renderer_uuid(self.app)
+        controller = self.get_controller()
+        session = controller.session if controller else None
+        controller_uuid = (session.sessionUuid if session is not None
+                           and session.HasField("sessionUuid") else None)
+        print("Renderer session UUID:", "available" if renderer_uuid is not None else "unavailable")
+        print("Controller session UUID:", "available" if controller_uuid and len(controller_uuid) == 16
+              else "unavailable")
+        if renderer_uuid is None or not controller_uuid or len(controller_uuid) != 16:
+            print("Session comparison: unavailable — select Loudness ALSA and wait for controller join.")
+        else:
+            print("Session comparison:", "MATCH" if renderer_uuid == controller_uuid else "DIFFERENT")
+
     async def command(self, line):
+        if line == "session-check":
+            self.session_check()
+            return
         if self.get_controller() is None:
             print("Controller unavailable. Playback can still be controlled from the Qobuz app.")
             return

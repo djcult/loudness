@@ -278,6 +278,7 @@ without unrelated production Qobuz configuration overrides.
 | `titles` | Resolve titles and artists for the first 30 queue rows; retry missing titles by repeating |
 | `refresh` | Request fresh Qobuz queue and renderer state |
 | `reconnect` | Close and recreate only the controller connection |
+| `session-check` | Compare active renderer and controller session UUIDs without printing either identifier |
 | `dsp` | Display DSP state and available profiles |
 | `dsp on` / `dsp off` / `dsp toggle` | Enable, bypass or toggle the selected DSP profile |
 | `dsp <profile>` | Select and enable a named DSP profile |
@@ -390,7 +391,7 @@ To compare the reference FLAC decoder, use `LOUDNESS_DECODER=flac sh play.sh`.
 ## Validation and known limitations
 
 Run `uv run python -m unittest -v`. As of the current DSP MVP, the suite
-has 57 tests covering the upstream handoff, controller protocol, reconnect,
+has 58 tests covering the upstream handoff, controller protocol, reconnect,
 queue updates, source takeover, radio codecs, decoder/ALSA sample integrity,
 seeking, gapless joins, fixed volume and DSP responses and bypass. Tests
 use simulated servers and a private virtual ALSA file output; no Qobuz account

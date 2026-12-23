@@ -35,7 +35,7 @@ class Console:
             show_queue(state.active if line == "queue" else
                        self.player.source_state("radio" if line == "radio" else "qobuz"))
             return
-        if line in ("titles", "refresh", "reconnect"):
+        if line in ("titles", "refresh", "reconnect", "session-check"):
             await self.player.qobuz_diagnostic(line)
             return
         if line == "dsp":
@@ -65,7 +65,7 @@ class Console:
             try:
                 action = Action(line)
             except ValueError:
-                print("Commands: state, source, qobuz, radio, queue, play, pause, next, prev, seek <ms>, dsp, titles, refresh, reconnect, quit.")
+                print("Commands: state, source, qobuz, radio, queue, play, pause, next, prev, seek <ms>, dsp, titles, refresh, reconnect, session-check, quit.")
                 return
             result = await self.player.execute(action)
         if result.message:

@@ -87,6 +87,8 @@ class PlayerControlTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.player.get_state().active.audio_format)
         await terminal.command("titles")
         self.service.command.assert_awaited_once_with("titles")
+        await terminal.command("session-check")
+        self.service.command.assert_awaited_with("session-check")
         self.service.transport.assert_not_awaited()
         # Inspection of the account queue remains available on radio.
         self.assertEqual(len(self.player.source_state("qobuz").queue), 3)
