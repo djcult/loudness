@@ -39,10 +39,15 @@ for name in ('qobuz_proxy', 'qobuz_proxy.playback.player', 'loudness', 'audio.pl
             env = dict(os.environ, PATH=f"{path}:{os.environ['PATH']}")
             for script in ("mvp.sh",):
                 for args in (["--quiet-qobuz"], ["hw:USB,0", "--quiet-qobuz"],
-                             ["--quiet-qobuz", "--device", "hw:USB,0"]):
+                             ["--quiet-qobuz", "--device", "hw:USB,0"],
+                             ["--quiet-qobuz", "--streamdeck"]):
                     output = subprocess.check_output(["sh", str(path / script), *args],
                                                      env=env, text=True).splitlines()
                     self.assertIn("--quiet-qobuz", output)
+                    if "--streamdeck" in args:
+                        self.assertEqual(output[output.index("--extra") + 1], "streamdeck")
+                    else:
+                        self.assertNotIn("--extra", output)
                     if "hw:USB,0" in args:
                         self.assertEqual(output[output.index("--device") + 1], "hw:USB,0")
                     else:

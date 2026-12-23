@@ -20,4 +20,9 @@ fi
 case "${1-}" in
     hw:*) device=$1; shift; set -- --device "$device" "$@" ;;
 esac
+for arg in "$@"; do
+    if [ "$arg" = "--streamdeck" ]; then
+        exec uv run --extra streamdeck python main.py --config "$config" --radio "$radio" --dsp "$dsp" --decoder "${LOUDNESS_DECODER:-pyav}" "$@"
+    fi
+done
 exec uv run python main.py --config "$config" --radio "$radio" --dsp "$dsp" --decoder "${LOUDNESS_DECODER:-pyav}" "$@"

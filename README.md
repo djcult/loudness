@@ -7,8 +7,9 @@ optional DSP and flexible control surfaces.
 
 **Development status:** working multi-source MVP. Qobuz playback, the shared-session
 controller, gapless playback and radio switching have been tried on the Pi.
-The console is the current control endpoint. Local music playback, Stream Deck,
-infrared control and external controller APIs are future work. An internal
+The console is the current control endpoint. A display-only Stream Deck endpoint
+is available on the development branch. Local music playback, infrared control
+and external controller APIs are future work. An internal
 unified player control/state interface is implemented.
 
 ## Architecture
@@ -139,7 +140,7 @@ diagnostic option. PyAV is the default, and radio always uses PyAV.
 | DSP | Native-rate shelf and peak filters, profile selection, preamp and live fades. Automated frequency-response and PCM tests passed; confirm Pi performance and listening behaviour. |
 | Local files | PyAV file decoding and seeking tested. A browsable local source, its own queue and controller are still to be implemented. |
 | Unified state and events | Internal Python facade, source adapters, capability-aware commands, immutable snapshots and latest-state subscriptions implemented. |
-| Control endpoints | Console implemented. Stream Deck, IR receiver and web/API endpoints planned. |
+| Control endpoints | Console implemented; Stream Deck now-playing display implemented (no key controls). IR receiver and web/API endpoints planned. |
 | Audio observers | Planned. Add non-blocking PCM observation for spectrum visualisation, without degrading the playback path. |
 | Deployment | Main branch and MVP launcher. Service configuration, packaging, long-running resilience and observability remain. |
 
@@ -188,6 +189,32 @@ Only one Loudness device should appear; both roles use its configured identity.
 Qobuz is the selected source at startup. Use the commands below in the same
 terminal. `quit` or Ctrl+C stops the application. In a non-interactive terminal
 the MVP runs without console input.
+
+### Stream Deck now playing (development)
+
+For the original 15-key (5×3) Stream Deck, stop the former controller that owns
+the USB device. Install the HID and font prerequisites on Raspberry Pi OS:
+
+```sh
+sudo apt install libhidapi-libusb0 fonts-dejavu-core
+sh mvp.sh --quiet-qobuz --streamdeck
+```
+
+The launcher installs the optional `streamdeck` extra only when requested.
+It reads the common PlayerController state subscription. Album artwork is
+cropped to fill the complete gap-aware 5×3 canvas; the bottom row is a dimmed
+strip with bold uppercase track title. Short titles are static, longer titles
+scroll continuously with a pause at the start and end. No key callbacks,
+playback controls, artist, album or technical metadata are rendered.
+A radio station without artwork uses a dark background and the station name.
+When playback stops and metadata is absent the display clears.
+
+Image download/decode and HID rendering are independent of PCM playback.
+A failed or absent device leaves playback running; restart to retry.
+Use the existing udev permissions for the Stream Deck.
+The brightness is 50%, scroll target 12 FPS with a 2.5-second hold at each end.
+Automated tests use Pillow and a simulated device; run
+`uv run --extra streamdeck python -m unittest -v` to include the rendering tests.
 
 ### Configuration
 

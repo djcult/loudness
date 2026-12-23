@@ -12,10 +12,14 @@ from sources import SourceManager, load_stations
 from player_control import PlayerController, QobuzMediaSource
 from console import Console, read_commands
 
-async def orchestrate(app, player, interactive=True, sources=None):
+async def orchestrate(app, player, interactive=True, sources=None, streamdeck=False):
     renderer = asyncio.create_task(app.run())
     endpoint = Console(player)
     observer = asyncio.create_task(player.observe())
+    display = None
+    if streamdeck:
+        from streamdeck_endpoint import run_streamdeck
+        display = asyncio.create_task(run_streamdeck(player))
 
     async def command(line):
         try:
@@ -37,6 +41,9 @@ async def orchestrate(app, player, interactive=True, sources=None):
     finally:
         observer.cancel()
         tasks = [observer]
+        if display:
+            display.cancel()
+            tasks.append(display)
         if console:
             console.cancel()
             tasks.append(console)
@@ -84,7 +91,8 @@ async def run(args):
     print("Sources: qobuz, radio <preset>, radio (list presets), source (current source), state.")
     await Console(player).command("dsp")
     with loudness_factory(app, args.device, args.decoder, sources), install_dual_role():
-        await orchestrate(app, player, interactive=sys.stdin.isatty(), sources=sources)
+        await orchestrate(app, player, interactive=sys.stdin.isatty(), sources=sources,
+                          streamdeck=args.streamdeck)
 
 
 if __name__ == "__main__":
@@ -94,5 +102,6 @@ if __name__ == "__main__":
     parser.add_argument("--radio", type=Path, default=Path("radio.example.yaml"))
     parser.add_argument("--dsp", type=Path, default=Path("dsp.example.yaml"))
     parser.add_argument("--decoder", choices=("pyav", "flac"), default="pyav")
+    parser.add_argument("--streamdeck", action="store_true", help="Enable the display-only 15-key Stream Deck endpoint")
     parser.add_argument("--quiet-qobuz", action="store_true", help="Hide qobuz-proxy debug and info logs")
     asyncio.run(run(parser.parse_args()))
