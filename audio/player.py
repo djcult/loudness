@@ -97,7 +97,7 @@ class AudioPlayer:
             raise DecoderError("Resource does not support seeking")
         self.position_ms = offset_ms
         self.audio_format = None
-        rate = frames = 0
+        rate = frames = skipped_blocks = 0
         complete = False
         started = False
         output = None
@@ -145,6 +145,7 @@ class AudioPlayer:
                         while (block := await _call(next, blocks, None)) is not None:
                             fmt, data = block
                             if not data:
+                                skipped_blocks += 1
                                 continue
                             if output is None:
                                 await configure(fmt)
@@ -161,7 +162,7 @@ class AudioPlayer:
                         blocks, prefix = self._prepared
                         resource, transition = self._next
                         self._prepared = self._warming = self._next = None
-                        offset_ms = frames = self.position_ms = 0
+                        offset_ms = frames = skipped_blocks = self.position_ms = 0
                         transition()
                         for data in prefix:
                             await consume(data)
@@ -169,7 +170,11 @@ class AudioPlayer:
                     self._discard_preview()
                     await _call(blocks.close)
             if not frames:
-                raise DecoderError("No samples at the requested position")
+                raise DecoderError(
+                    f"No samples at the requested position "
+                    f"(offset={offset_ms}ms, reported duration={resource.duration_ms}ms, "
+                    f"discarded decoder blocks={skipped_blocks})"
+                )
             await _call(self.pcm.drain)
             complete = True
             self.position_ms = offset_ms + frames * 1000 // rate

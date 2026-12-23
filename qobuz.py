@@ -157,10 +157,28 @@ class QobuzSource(AudioBackend):
         async with self._lock:
             if not self.allowed() or self._state not in (PlaybackState.PAUSED, PlaybackState.PLAYING):
                 return
+            # Upstream's ordinary seek() leaves a one-second tail, but its
+            # start/resume handoff calls the backend directly with the raw
+            # position. Apply the same bound here too when duration is known.
+            target = max(0, position_ms)
+            duration = self._resource.duration_ms if self._resource else 0
+            if duration > 0:
+                target = min(target, max(0, duration - 1000))
+            if target != position_ms:
+                log.info("Qobuz seek bounded: track=%s requested=%dms target=%dms duration=%dms",
+                         self._track_id, position_ms, target, duration)
             await self._cancel()
-            self.player.position_ms = max(0, position_ms)
+            self.player.position_ms = target
             if self._state != PlaybackState.PAUSED:
-                await self._start(self.player.position_ms)
+                try:
+                    await self._start(target)
+                except Exception as exc:
+                    # A failed seek has already stopped the old stream. Keep
+                    # upstream's player state in sync so the next Play may retry.
+                    log.error("Qobuz seek failed: track=%s requested=%dms target=%dms duration=%dms (%s)",
+                              self._track_id, position_ms, target, duration, type(exc).__name__)
+                    self._notify_playback_error(str(exc))
+                    raise
 
     async def stop(self, *, next_track_id=None) -> None:
         async with self._lock:

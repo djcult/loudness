@@ -70,6 +70,63 @@ class PlaybackTest(unittest.IsolatedAsyncioTestCase):
         ended.assert_not_called()
         self.assertEqual(positions, [0, 1200, 3500, 5000])
 
+    async def test_backend_seek_clamps_raw_handoff_position(self):
+        positions = []
+
+        async def play(resource, position, started):
+            positions.append(position)
+            started()
+            await asyncio.Future()
+
+        player = Mock(play=play, position_ms=0)
+        backend = QobuzSource("test", player, None)
+        self.addAsyncCleanup(backend.stop)
+        await backend.play("url", BackendTrackMetadata("1", duration_ms=5000))
+        await backend.seek(5000)
+        self.assertEqual(positions, [0, 4000])
+        await backend.pause()
+        await backend.seek(6000)
+        self.assertEqual(player.position_ms, 4000)
+        self.assertTrue(await backend.resume())
+        await backend.seek(1234)
+        self.assertEqual(positions, [0, 4000, 4000, 1234])
+
+    async def test_failed_seek_reports_error_and_allows_new_play(self):
+        async def play(resource, position, started):
+            if position:
+                raise DecoderError("No samples at the requested position")
+            started()
+            await asyncio.Future()
+
+        player = Mock(play=play, position_ms=0)
+        backend = QobuzSource("test", player, None)
+        self.addAsyncCleanup(backend.stop)
+        error = Mock()
+        backend.on_playback_error(error)
+        await backend.play("url", BackendTrackMetadata("1", duration_ms=5000))
+        with self.assertLogs("loudness", "ERROR"):
+            with self.assertRaises(DecoderError):
+                await backend.seek(2000)
+        error.assert_called_once_with("No samples at the requested position")
+        self.assertEqual(await backend.get_state(), PlaybackState.ERROR)
+        self.assertIsNone(backend._task)
+        await backend.play("url", BackendTrackMetadata("1", duration_ms=5000))
+        self.assertEqual(await backend.get_state(), PlaybackState.PLAYING)
+
+    async def test_no_samples_error_contains_safe_position_context(self):
+        device = Mock()
+        fmt = PcmFormat(48000, 2, 16)
+        resource = PlayableResource("https://example.invalid/?token=secret", duration_ms=5000)
+        with patch("audio.pyav_decoder.decode", return_value=((fmt, b"") for _ in range(1))):
+            with self.assertRaises(DecoderError) as caught:
+                await AudioPlayer(device).play(resource, 5000, Mock())
+        error = str(caught.exception)
+        self.assertIn("offset=5000ms", error)
+        self.assertIn("reported duration=5000ms", error)
+        self.assertIn("discarded decoder blocks=1", error)
+        self.assertNotIn("secret", error)
+        device.open.assert_not_called()
+
     async def test_changed_or_unavailable_next_track(self):
         fmt = PcmFormat(44100, 2, 16)
         device = Mock(delay_frames=Mock(return_value=0), write=Mock(return_value=1))
@@ -204,6 +261,15 @@ async def capture():
                 await backend.player.play(PlayableResource(uri), offset, lambda: None)
                 if Path("out.raw").read_bytes() != suffix:
                     raise AssertionError(f"Seek mismatch at {rate} Hz from {uri}")
+            if rate == 44100:
+                # A real one-second FLAC has no playable sample at exactly EOF.
+                try:
+                    await backend.player.play(PlayableResource(fresh, duration_ms=1000), 1000, lambda: None)
+                except DecoderError as exc:
+                    if "offset=1000ms" not in str(exc):
+                        raise AssertionError("Expected contextual EOF error") from exc
+                else:
+                    raise AssertionError("Expected seek at EOF to fail")
             # Split one signal off a FLAC block boundary. The null sink runs
             # faster than real time, so hold a write until prefetch completes.
             split = (rate // 3 + 17) * 2 * (bits // 8)

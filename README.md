@@ -435,8 +435,11 @@ Missing, late, failed or incompatible next-track preparations fall back to
 normal track completion and may leave a gap. Manual skips interrupt playback.
 The track title can lead the actual audible transition by the buffered ALSA
 audio. Pause closes the device; seek and resume trim samples after seeking,
-with a decode-from-start fallback when necessary. Initial 401/403 failures
-request one fresh signed URL.
+with a decode-from-start fallback when necessary. Backend seeks preserve
+upstream's one-second end-of-track margin when duration is known, including
+the direct handoff path. A failed seek reports an error to Qobuz and records
+the target and reported duration without the streaming URL. Initial 401/403
+failures request one fresh signed URL.
 
 ## Repository guide
 
