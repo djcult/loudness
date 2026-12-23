@@ -4,6 +4,7 @@ import asyncio
 from collections import OrderedDict
 from dataclasses import dataclass
 import math
+import re
 from pathlib import Path
 from io import BytesIO
 import logging
@@ -23,6 +24,7 @@ class StreamDeckSettings:
     scroll_end_hold_seconds: float = 3.0
     scroll_fps: float = DEFAULT_FPS
     scroll_speed_px_per_second: float = 48.0
+    track_text_colour: str = "#666666"
 
 
 def load_streamdeck_settings(path=None):
@@ -41,11 +43,16 @@ def load_streamdeck_settings(path=None):
             raise ValueError(f"{name} must be a number between {low} and {high}")
         return float(value)
 
+    colour = data.get("track_text_colour", defaults.track_text_colour)
+    if not isinstance(colour, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", colour):
+        raise ValueError("track_text_colour must be a quoted #RRGGBB hex colour")
+
     return StreamDeckSettings(
         number("scroll_start_hold_seconds", defaults.scroll_start_hold_seconds, 0, 60),
         number("scroll_end_hold_seconds", defaults.scroll_end_hold_seconds, 0, 60),
         number("scroll_fps", defaults.scroll_fps, 1, 60),
         number("scroll_speed_px_per_second", defaults.scroll_speed_px_per_second, 1, 240),
+        colour,
     )
 
 
@@ -118,7 +125,8 @@ class DeckOutput:
             deck.key_image_format()["size"],
             start_hold=settings.scroll_start_hold_seconds,
             end_hold=settings.scroll_end_hold_seconds,
-            speed=settings.scroll_speed_px_per_second)
+            speed=settings.scroll_speed_px_per_second,
+            text_colour=settings.track_text_colour)
         deck.reset()
         deck.set_brightness(50)
 

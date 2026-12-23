@@ -4,3 +4,5 @@ scroll_end_hold_seconds: 3.0
 # Target refresh rate and marquee velocity in virtual pixels per second.
 scroll_fps: 24
 scroll_speed_px_per_second: 48
+# Quoted RGB hex colour used for the track title.
+track_text_colour: "#666666"

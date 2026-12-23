@@ -68,15 +68,15 @@ class MarqueeTest(unittest.TestCase):
         from PIL import Image
         from now_playing import NowPlayingRenderer
         renderer = NowPlayingRenderer((72, 72), gap=30)
-        # Width forces left alignment at x=padding. Put a white pixel in
+        # Width forces left alignment at x=padding. Put a title pixel in
         # the gap and another at the first pixel of the next physical key.
         mask = Image.new("L", (480, 72))
         mask.putpixel((72 - renderer.padding, 20), 255)
         mask.putpixel((102 - renderer.padding, 20), 255)
         with patch.object(renderer, "_title_mask", return_value=mask):
             tiles = renderer.render("title", None, 0)
-        self.assertEqual(tiles[11].getpixel((0, 20)), (255, 255, 255))
-        self.assertEqual(sum(pixel == (255, 255, 255)
+        self.assertEqual(tiles[11].getpixel((0, 20)), (102, 102, 102))
+        self.assertEqual(sum(pixel == (102, 102, 102)
                              for tile in tiles[-5:] for pixel in tile.getdata()), 1)
 
     def test_japanese_uses_distinct_glyphs_and_latin_keeps_block_font(self):
@@ -148,6 +148,23 @@ class MarqueeTest(unittest.TestCase):
             self.assertEqual(settings.scroll_fps, 30)
             self.assertEqual(settings.scroll_speed_px_per_second, 36)
             path.write_text("scroll_fps: 0\n")
+            with self.assertRaises(ValueError):
+                load_streamdeck_settings(path)
+
+    def test_configurable_title_colour(self):
+        from PIL import Image
+        from now_playing import NowPlayingRenderer
+        from streamdeck_endpoint import load_streamdeck_settings
+        self.assertEqual(load_streamdeck_settings().track_text_colour, "#666666")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "streamdeck.yaml"
+            path.write_text('track_text_colour: "#1234ab"\n')
+            settings = load_streamdeck_settings(path)
+            renderer = NowPlayingRenderer((72, 72), text_colour=settings.track_text_colour)
+            with patch.object(renderer, "_title_mask", return_value=Image.new("L", (10, 10), 255)):
+                tiles = renderer.render("title", None, 0)
+            self.assertIn((18, 52, 171), list(tiles[12].getdata()))
+            path.write_text('track_text_colour: "red"\n')
             with self.assertRaises(ValueError):
                 load_streamdeck_settings(path)
 

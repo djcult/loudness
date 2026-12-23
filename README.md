@@ -216,18 +216,20 @@ Image download/decode and HID rendering are independent of PCM playback.
 A failed or absent device leaves playback running; restart to retry.
 Use the existing udev permissions for the Stream Deck.
 The brightness is 50%; the default animation target is 24 FPS. The launcher creates
-`.probe/streamdeck.yaml` if missing; change the pauses, target frame rate or speed and restart:
+`.probe/streamdeck.yaml` if missing; change the pauses, target frame rate, speed or title colour and restart:
 
 ```yaml
 scroll_start_hold_seconds: 2.5
 scroll_end_hold_seconds: 3.0
 scroll_fps: 24
 scroll_speed_px_per_second: 48
+track_text_colour: "#666666"
 ```
 
 The refresh interval includes render and USB time; slower hardware may miss
 frames rather than queue them. Existing files missing the new fields get the
-defaults automatically.
+defaults automatically. The title colour is a quoted RGB hex code; a lighter
+shade can improve contrast on bright artwork.
 
 Automated tests use Pillow and a simulated device; run
 `uv run --extra streamdeck python -m unittest -v` to include the rendering tests.

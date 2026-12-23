@@ -3,7 +3,7 @@
 import logging
 import unicodedata
 
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageColor, ImageDraw, ImageFont, ImageOps
 
 COLUMNS, ROWS, GAP = 5, 3, 30
 FONT = "DejaVuSans-Bold.ttf"
@@ -12,6 +12,7 @@ log = logging.getLogger("loudness.streamdeck")
 START_HOLD_SECONDS = 2.5
 END_HOLD_SECONDS = 3.0
 SCROLL_SPEED = 48.0  # virtual canvas pixels per second
+TRACK_TEXT_COLOUR = "#666666"
 
 
 def canvas_size(key_size, gap=GAP):
@@ -47,12 +48,14 @@ class NowPlayingRenderer:
     """Build a gap-aware cover mosaic and a continuous bottom-row title."""
 
     def __init__(self, key_size, gap=GAP, start_hold=START_HOLD_SECONDS,
-                 end_hold=END_HOLD_SECONDS, speed=SCROLL_SPEED):
+                 end_hold=END_HOLD_SECONDS, speed=SCROLL_SPEED,
+                 text_colour=TRACK_TEXT_COLOUR):
         self.key_size = key_size
         self.gap = gap
         self.start_hold = start_hold
         self.end_hold = end_hold
         self.speed = speed
+        self.text_colour = ImageColor.getrgb(text_colour)
         w, h = key_size
         self.width = canvas_size(key_size, gap)[0]
         self.height = h
@@ -128,7 +131,7 @@ class NowPlayingRenderer:
         dimmed = self._strip.copy()
         x = self.padding - offset if overflow else (self.width - mask.width) // 2
         y = (h - mask.height) // 2
-        dimmed.paste((255, 255, 255), (x, y, x + mask.width, y + mask.height), mask)
+        dimmed.paste(self.text_colour, (x, y, x + mask.width, y + mask.height), mask)
         for col in range(COLUMNS):
             tiles[-COLUMNS + col] = dimmed.crop((col * (w + self.gap), 0, col * (w + self.gap) + w, h))
         return tiles
