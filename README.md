@@ -352,6 +352,27 @@ selection before playing. The protocol does not carry the origin of a
 PLAYING instruction, so a late replay on the same connection remains an
 edge case for continued live testing.
 
+#### Radio metadata experiment
+
+This standalone diagnostic does not play audio or connect to Qobuz. It uses
+the installed PyAV and the same radio presets as Loudness (falling back to
+the example file if local configuration is absent).
+
+```sh
+# Survey every preset; independently check for Icecast/Shoutcast ICY metadata.
+uv run python -m experiments.radio_metadata --icy-check
+
+# Observe a single station for longer to catch track changes.
+uv run python -m experiments.radio_metadata isekoi --seconds 180
+```
+
+It reports initial and changed container/stream metadata, metadata packet
+side data where supported, and the presence of data streams. The optional
+ICY check opens a second HTTP connection to inspect the station's own
+metadata packets; no ICY interval does not rule out Ogg tags or HLS timed
+metadata. A short observation with no change is inconclusive. This experiment
+does not yet update the player's now-playing state.
+
 ### DSP profiles
 
 The default is bit-perfect bypass. The supplied loudness filter is the current tuned profile.
