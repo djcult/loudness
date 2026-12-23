@@ -196,14 +196,17 @@ For the original 15-key (5×3) Stream Deck, stop the former controller that owns
 the USB device. Install the HID and font prerequisites on Raspberry Pi OS:
 
 ```sh
-sudo apt install libhidapi-libusb0 fonts-dejavu-core
+sudo apt install libhidapi-libusb0 fonts-dejavu-core fonts-noto-cjk
 sh mvp.sh --quiet-qobuz --streamdeck
 ```
 
 The launcher installs the optional `streamdeck` extra only when requested.
 It reads the common PlayerController state subscription. Album artwork is
 cropped to fill the complete gap-aware 5×3 canvas; the bottom row is a dimmed
-strip with bold uppercase track title. Short titles are static, longer titles
+strip with bold uppercase track title on the same virtual canvas (30-pixel
+physical key gaps are omitted from both artwork and text). Japanese/CJK track
+titles use Noto Sans CJK JP Bold when installed; Latin titles retain DejaVu
+Sans Bold. Short titles are static, longer titles
 scroll continuously with a pause at the start and end. No key callbacks,
 playback controls, artist, album or technical metadata are rendered.
 A radio station without artwork uses a dark background and the station name.

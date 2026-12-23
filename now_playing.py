@@ -1,11 +1,16 @@
 """Display-only, source-independent now playing presentation."""
 
+import logging
+import unicodedata
+
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 COLUMNS, ROWS, GAP = 5, 3, 30
 FONT = "DejaVuSans-Bold.ttf"
+CJK_FONT = "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"
+log = logging.getLogger("loudness.streamdeck")
 HOLD_SECONDS = 2.5
-SCROLL_SPEED = 48.0  # visible pixels per second
+SCROLL_SPEED = 48.0  # virtual canvas pixels per second
 
 
 def canvas_size(key_size, gap=GAP):
@@ -28,6 +33,14 @@ def marquee_offset(overflow, elapsed, speed=SCROLL_SPEED, hold=HOLD_SECONDS):
     return min(overflow, max(0, int((phase - hold) * speed)))
 
 
+def needs_cjk_font(title):
+    # Use the Japanese face of Noto Sans CJK for Japanese/mixed-script titles.
+    # Includes ideographs, kana, hangul and full/halfwidth CJK forms.
+    return any(any(marker in unicodedata.name(char, "") for marker in
+                   ("CJK", "HIRAGANA", "KATAKANA", "HANGUL"))
+               for char in title)
+
+
 class NowPlayingRenderer:
     """Build a gap-aware cover mosaic and a continuous bottom-row title."""
 
@@ -35,12 +48,16 @@ class NowPlayingRenderer:
         self.key_size = key_size
         self.gap = gap
         w, h = key_size
-        self.width = COLUMNS * w
+        self.width = canvas_size(key_size, gap)[0]
         self.height = h
         self.padding = max(2, w // 10)
-        self.font = ImageFont.truetype(FONT, max(8, round(h * .66)))
+        self.font_size = max(8, round(h * .66))
+        self.font = ImageFont.truetype(FONT, self.font_size)
+        self._cjk_font = None
+        self._cjk_checked = False
         self._cover = None
         self._tiles = None
+        self._strip = None
         self._title = None
         self._text = None
         self._last = None
@@ -49,16 +66,28 @@ class NowPlayingRenderer:
         size = canvas_size(self.key_size, self.gap)
         canvas = (ImageOps.fit(artwork.convert("RGB"), size, Image.Resampling.LANCZOS)
                   if artwork is not None else Image.new("RGB", size, "#101010"))
-        return slice_tiles(canvas, self.key_size, self.gap)
+        return canvas
+
+    def _font_for(self, title):
+        if not needs_cjk_font(title):
+            return self.font
+        if not self._cjk_checked:
+            self._cjk_checked = True
+            try:
+                self._cjk_font = ImageFont.truetype(CJK_FONT, self.font_size, index=0)
+            except OSError:
+                log.warning("Japanese/CJK font unavailable; install fonts-noto-cjk")
+        return self._cjk_font or self.font
 
     def _title_mask(self, title):
         if not title:
             return None
-        bbox = self.font.getbbox(title)
+        font = self._font_for(title)
+        bbox = font.getbbox(title)
         width = max(1, bbox[2] - bbox[0])
         height = max(1, bbox[3] - bbox[1])
         mask = Image.new("L", (width, height), 0)
-        ImageDraw.Draw(mask).text((-bbox[0], -bbox[1]), title, fill=255, font=self.font)
+        ImageDraw.Draw(mask).text((-bbox[0], -bbox[1]), title, fill=255, font=font)
         return mask
 
     def render(self, title, artwork, elapsed):
@@ -66,7 +95,10 @@ class NowPlayingRenderer:
         title = " ".join(title.upper().split())[:1024]
         if self._tiles is None or self._cover is not artwork:
             self._cover = artwork
-            self._tiles = self._background(artwork)
+            canvas = self._background(artwork)
+            self._tiles = slice_tiles(canvas, self.key_size, self.gap)
+            strip = canvas.crop((0, canvas.height - self.height, self.width, canvas.height))
+            self._strip = Image.blend(strip, Image.new("RGB", strip.size), .65)
             self._last = None
         if title != self._title:
             self._title = title
@@ -83,16 +115,13 @@ class NowPlayingRenderer:
         if mask is None:
             return tiles
 
-        # Compose the text over the five visible LCDs, not over dead gaps.
-        # No glyph pixels disappear permanently behind the physical bezels.
+        # The title uses exactly the same virtual X coordinates as artwork.
+        # Pixels corresponding to the physical bezels are omitted on slicing.
         w, h = self.key_size
-        strip = Image.new("RGB", (self.width, h))
-        for col, tile in enumerate(tiles[-COLUMNS:]):
-            strip.paste(tile, (col * w, 0))
-        dimmed = Image.blend(strip, Image.new("RGB", strip.size), .65)
+        dimmed = self._strip.copy()
         x = self.padding - offset if overflow else (self.width - mask.width) // 2
         y = (h - mask.height) // 2
         dimmed.paste((255, 255, 255), (x, y, x + mask.width, y + mask.height), mask)
         for col in range(COLUMNS):
-            tiles[-COLUMNS + col] = dimmed.crop((col * w, 0, (col + 1) * w, h))
+            tiles[-COLUMNS + col] = dimmed.crop((col * (w + self.gap), 0, col * (w + self.gap) + w, h))
         return tiles

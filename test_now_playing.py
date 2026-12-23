@@ -62,6 +62,45 @@ class MarqueeTest(unittest.TestCase):
                          [x.tobytes() for x in moving[:10]])
         self.assertNotEqual(opening[-3].tobytes(), moving[-3].tobytes())
 
+    def test_marquee_uses_virtual_key_gaps(self):
+        from PIL import Image
+        from now_playing import NowPlayingRenderer
+        renderer = NowPlayingRenderer((72, 72), gap=30)
+        # Width forces left alignment at x=padding. Put a white pixel in
+        # the gap and another at the first pixel of the next physical key.
+        mask = Image.new("L", (480, 72))
+        mask.putpixel((72 - renderer.padding, 20), 255)
+        mask.putpixel((102 - renderer.padding, 20), 255)
+        with patch.object(renderer, "_title_mask", return_value=mask):
+            tiles = renderer.render("title", None, 0)
+        self.assertEqual(tiles[11].getpixel((0, 20)), (255, 255, 255))
+        self.assertEqual(sum(pixel == (255, 255, 255)
+                             for tile in tiles[-5:] for pixel in tile.getdata()), 1)
+
+    def test_japanese_uses_distinct_glyphs_and_latin_keeps_block_font(self):
+        from now_playing import CJK_FONT, NowPlayingRenderer, needs_cjk_font
+        from pathlib import Path
+        self.assertTrue(needs_cjk_font("埒"))
+        self.assertTrue(needs_cjk_font("東京の音楽 MIX"))
+        self.assertTrue(needs_cjk_font("カタカナ"))
+        self.assertFalse(needs_cjk_font("EVERYTHING IN ITS RIGHT PLACE"))
+        renderer = NowPlayingRenderer((72, 72))
+        self.assertIs(renderer._font_for("TITLE"), renderer.font)
+        if not Path(CJK_FONT).exists():
+            self.skipTest("Install fonts-noto-cjk for actual Japanese glyph test")
+        font = renderer._font_for("東京")
+        self.assertEqual(font.getname()[0], "Noto Sans CJK JP")
+        self.assertNotEqual(renderer._title_mask("埒").tobytes(),
+                            renderer._title_mask("猫").tobytes())
+
+    def test_missing_japanese_font_does_not_break_latin_render(self):
+        from now_playing import NowPlayingRenderer
+        renderer = NowPlayingRenderer((72, 72))
+        with patch("now_playing.CJK_FONT", "/missing/font.ttc"):
+            with self.assertLogs("loudness.streamdeck", level="WARNING"):
+                self.assertIs(renderer._font_for("東京"), renderer.font)
+        self.assertEqual(len(renderer.render("title", None, 0)), 15)
+
     def test_pause_at_both_ends(self):
         from now_playing import marquee_offset
         self.assertEqual(marquee_offset(100, 1, speed=50, hold=2), 0)
