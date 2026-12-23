@@ -87,6 +87,64 @@ class IntegratedTest(unittest.IsolatedAsyncioTestCase):
                     task.cancel()
                     await asyncio.gather(task, return_exceptions=True)
 
+    async def test_hidden_controller_waits_for_active_session_and_rejoins(self):
+        codec = ProtocolCodec(bytes(16))
+        joins = []
+        sockets = []
+        first_uuid = bytes(range(16))
+        second_uuid = bytes(reversed(range(16)))
+
+        async def server(ws):
+            sockets.append(ws)
+            try:
+                await ws.recv()  # authenticate
+                await ws.recv()  # account subscription
+                frame = codec.decode_frame(await ws.recv())
+                join = payload.QConnectBatch.FromString(frame.payload).messages[0].ctrlSrvrJoinSession
+                joins.append((join.sessionUuid, join.HasField("deviceInfo")))
+                reply = session()
+                reply.srvrCtrlSessionState.sessionUuid = join.sessionUuid
+                batch = payload.QConnectBatch(messages=[reply, snapshot(), report(22)])
+                await ws.send(codec.encode_payload(batch.SerializeToString()))
+                async for _ in ws:
+                    pass
+            except websockets.ConnectionClosed:
+                pass
+
+        handler = SimpleNamespace(_active=False)
+        manager = SimpleNamespace(_session_uuid=first_uuid)
+        speaker = SimpleNamespace(_playback_handler=handler, _ws_manager=manager)
+        app = SimpleNamespace(_auth_state={"authenticated": True}, _api_client=identity(),
+                              _speakers=[speaker])
+        service = ControllerService(app, bytes(16), retry_seconds=.02, poll_seconds=.005, hidden=True)
+        async with websockets.serve(server, "127.0.0.1", 0) as listener:
+            endpoint = f"ws://127.0.0.1:{listener.sockets[0].getsockname()[1]}"
+
+            async def mint():
+                return WSToken("mock-jwt", int(time.time()) + 3600, endpoint)
+
+            with patch("main.QobuzAPIClient.get_ws_token", side_effect=mint) as mint_ws:
+                task = asyncio.create_task(service.run())
+                try:
+                    await asyncio.sleep(.03)
+                    self.assertEqual(mint_ws.await_count, 0)
+                    handler._active = True
+                    await until(lambda: service.get_controller() is not None and service.get_controller().current == 22)
+                    first = service.get_controller()
+                    self.assertEqual(joins, [(first_uuid, False)])
+                    manager._session_uuid = second_uuid
+                    self.assertIsNone(service.get_controller())  # stale result is immediately hidden
+                    await until(lambda: service.get_controller() is not None and service.get_controller() is not first)
+                    self.assertEqual(joins, [(first_uuid, False), (second_uuid, False)])
+                    handler._active = False
+                    self.assertIsNone(service.get_controller())
+                    await until(lambda: service.connection is None)
+                    await asyncio.sleep(.03)
+                    self.assertEqual(mint_ws.await_count, 2)
+                finally:
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+
     async def test_quit_shuts_down_renderer_and_controller(self):
         stopped = asyncio.Event()
         controller_stopped = asyncio.Event()

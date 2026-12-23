@@ -10,7 +10,7 @@ from aiohttp.test_utils import TestServer
 from qobuz_proxy.connect.protocol import ProtocolCodec
 from qobuz_proxy.proto import common, payload
 
-from controller import Controller, QobuzAPIClient, frames, signed_in_client
+from controller import Controller, ControllerSessionMismatch, QobuzAPIClient, frames, signed_in_client
 from control_model import Action
 
 
@@ -89,6 +89,28 @@ class ControllerTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(probe.current, 22)
         self.assertEqual(probe.rows, [(22, 100), (11, 100), (33, 300)])
         self.assertNotIn("mock-secret", self.output.getvalue())
+
+    async def test_hidden_join_is_explicit_and_has_no_device_info(self):
+        requested = bytes(range(16))
+        await self.c.join("fake", session_uuid=requested)
+        join = self.sent()[0].ctrlSrvrJoinSession
+        self.assertEqual(join.sessionUuid, requested)
+        self.assertFalse(join.HasField("deviceInfo"))
+        for response in (session(), message(81)):
+            with self.assertRaises(ControllerSessionMismatch):
+                await self.c.handle(response)
+            self.assertFalse(self.c.joined.is_set())
+        self.assertEqual(len(self.sent()), 1)  # no refresh of a different session
+        response = session()
+        response.srvrCtrlSessionState.sessionUuid = requested
+        await self.c.handle(response)
+        self.assertTrue(self.c.joined.is_set())
+        await self.c.handle(snapshot())
+        self.assertEqual(len(self.c.rows), 3)
+        with self.assertRaises(ValueError):
+            await self.c.join("fake", device=True, session_uuid=requested)
+        with self.assertRaises(ValueError):
+            await self.c.join("fake", session_uuid=b"invalid")
 
     async def test_transport_and_queue_invalidation(self):
         await self.c.join("fake", device=True)

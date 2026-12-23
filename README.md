@@ -184,12 +184,36 @@ amplifier even if the Qobuz app shows a slider.
 On the first run, sign in via the local web UI (default
 [http://streamer.local:18689/](http://streamer.local:18689/), substitute the Pi's
 address as needed). Select **Loudness ALSA** in the Qobuz app.
-The separate **Loudness Controller** also appears in the device picker;
+In the default mode, the separate **Loudness Controller** may also appear in the device picker;
 leave the audio renderer selected.
 
 Qobuz is the selected source at startup. Use the commands below in the same
 terminal. `quit` or Ctrl+C stops the application. In a non-interactive terminal
 the MVP runs without console input.
+
+### Experimental hidden controller
+
+By default, the independent Qobuz controller advertises its own device and can
+appear in the app's device picker. Try the session-scoped alternative with:
+
+```sh
+sh mvp.sh --quiet-qobuz --hidden-controller
+```
+
+Select **Loudness ALSA** in the Qobuz app and start a track. The experimental
+controller waits for the local renderer to become active, then uses its own
+token and socket to request the renderer's session UUID in the controller
+join, omitting device information. It does not fall back to advertising a
+device. The server must confirm the requested session UUID before the
+controller can be used. A deactivated renderer or changed session invalidates
+the experimental connection.
+
+Check for the hidden-controller joined message, then try `queue`, `titles`,
+`pause`, `play`, `next` and `prev` and reorder tracks in the phone app.
+Check the device picker separately; the server may still register a device
+or keep an earlier device entry. This experiment is only wire/lifecycle tested;
+actual Qobuz service acceptance and visibility remain unverified. If it fails,
+restart without `--hidden-controller` to restore the known working mode.
 
 ### Configuration
 
@@ -350,7 +374,7 @@ To compare the reference FLAC decoder, use `LOUDNESS_DECODER=flac sh play.sh`.
 ## Validation and known limitations
 
 Run `uv run python -m unittest -v`. As of the current DSP MVP, the suite
-has 53 tests covering the upstream handoff, controller protocol, reconnect,
+has 55 tests covering the upstream handoff, controller protocol, reconnect,
 queue updates, source takeover, radio codecs, decoder/ALSA sample integrity,
 seeking, gapless joins, fixed volume and DSP responses and bypass. Tests
 use simulated servers and a private virtual ALSA file output; no Qobuz account
@@ -359,8 +383,8 @@ or physical DAC is required. Byte comparisons cover 16/24-bit FLAC at
 
 Further live checks are necessary for long-running controller sessions, takeover
 after reconnection, all radio station formats, DSP cost and toggle behaviour
-on the Pi. The controller join currently needs device information, causing
-a second visible device; we have yet to establish whether it can be hidden.
+on the Pi. The normal controller join advertises device information, causing
+a second visible device. The opt-in hidden join experiment needs live validation.
 Qobuz queue mirrors require confirmed versions and item IDs for navigation;
 repeat/autoplay-specific skips are not implemented. Radio streams are not
 seekable; recovery from a failed stream requires play or selecting the preset

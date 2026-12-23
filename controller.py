@@ -30,12 +30,17 @@ def clean(value):
     return "".join(c for c in value if c.isprintable())[:120]
 
 
+class ControllerSessionMismatch(RuntimeError):
+    """The server did not confirm the explicit controller session."""
+
+
 class Controller:
     def __init__(self, ws, control=False, device_uuid=None):
         self.ws = ws
         self.control = control
         self.codec = ProtocolCodec(device_uuid or uuid.uuid4().bytes)
         self.session = None
+        self.expected_session_uuid = None
         self.active = self.current = self.version = self.playing = None
         self.rows = []
         self.names = {}
@@ -50,7 +55,13 @@ class Controller:
             batch.messages.append(message)
             await self.ws.send(self.codec.encode_payload(batch.SerializeToString()))
 
-    async def join(self, jwt, device=False):
+    async def join(self, jwt, device=False, session_uuid=None):
+        if session_uuid is not None:
+            if not isinstance(session_uuid, bytes) or len(session_uuid) != 16:
+                raise ValueError("Session UUID must be 16 bytes")
+            if device:
+                raise ValueError("Explicit hidden join must omit device information")
+        self.expected_session_uuid = session_uuid
         await self.ws.send(self.codec.encode_authenticate(jwt))
         # Account subscription, without the renderer's session channel.
         sub = envelope.Subscribe(msgId=self.codec._next_msg_id(),
@@ -58,6 +69,8 @@ class Controller:
         await self.ws.send(self.codec._pack_frame(MessageType.SUBSCRIBE, sub.SerializeToString()))
         msg = payload.QConnectMessage(messageType=61)
         msg.ctrlSrvrJoinSession.SetInParent()
+        if session_uuid is not None:
+            msg.ctrlSrvrJoinSession.sessionUuid = session_uuid
         if device:
             info = msg.ctrlSrvrJoinSession.deviceInfo
             info.deviceUuid = self.codec.device_uuid
@@ -96,7 +109,14 @@ class Controller:
             # The pinned schema calls tag 2 sessionId. Newer clients interpret
             # it as the active renderer ID. Never use tag 4 as a track index.
             if kind == 81:
-                self.session = msg.srvrCtrlSessionState
+                session = msg.srvrCtrlSessionState
+                if self.expected_session_uuid is not None and (
+                        not session.HasField("sessionUuid")
+                        or session.sessionUuid != self.expected_session_uuid):
+                    # A mismatched or unconfirmed account session must not
+                    # be refreshed or used for transport in hidden mode.
+                    raise ControllerSessionMismatch("Server did not confirm requested session")
+                self.session = session
                 rid = self.session.sessionId if self.session.HasField("sessionId") else -1
                 self.joined.set()
                 print("Joined Qobuz Connect.")

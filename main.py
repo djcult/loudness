@@ -36,15 +36,31 @@ def controller_client(identity):
     return api
 
 
+def active_renderer_uuid(app):
+    """Read the active local renderer's session UUID from the pinned proxy."""
+    for speaker in getattr(app, "_speakers", ()):
+        handler = speaker._playback_handler
+        manager = speaker._ws_manager
+        if handler and handler._active and manager:
+            session_uuid = manager._session_uuid
+            if isinstance(session_uuid, bytes) and len(session_uuid) == 16:
+                return session_uuid
+    return None
+
+
 class ControllerService:
-    def __init__(self, app, device_uuid, retry_seconds=5, poll_seconds=1):
+    def __init__(self, app, device_uuid, retry_seconds=5, poll_seconds=1, hidden=False):
         self.app = app
         self.device_uuid = device_uuid
         self.retry_seconds = retry_seconds
         self.poll_seconds = poll_seconds
         self.connection = None
+        self.hidden = hidden
+        self.connection_session = None
 
-    async def connect(self, identity):
+    async def connect(self, identity, session_uuid=None):
+        if self.hidden and session_uuid is None:
+            raise RuntimeError("Hidden controller requires an active renderer session")
         api = controller_client(identity)
         token = await api.get_ws_token()
         if not token:
@@ -52,7 +68,7 @@ class ControllerService:
         async with websockets.connect(token.endpoint, origin="https://play.qobuz.com",
                                       subprotocols=["qws"], ping_interval=25) as ws:
             controller = Controller(ws, control=True, device_uuid=self.device_uuid)
-            await controller.join(token.jwt, device=True)
+            await controller.join(token.jwt, device=not self.hidden, session_uuid=session_uuid)
             receiver = asyncio.create_task(controller.receive())
             joined = asyncio.create_task(controller.joined.wait())
             try:
@@ -63,13 +79,19 @@ class ControllerService:
                     return
                 if joined not in done:
                     raise TimeoutError("Controller join timed out")
+                if self.hidden and active_renderer_uuid(self.app) != session_uuid:
+                    return
+                self.connection_session = session_uuid
                 self.connection = (identity, controller, api)
+                if self.hidden:
+                    print("Hidden controller joined the active renderer session (no device info sent).")
                 print("Controller ready. Commands: queue, titles, refresh, play, pause, next, prev, reconnect, quit.")
                 # Qobuz may disconnect at token expiry. Reconnect before expiry
                 # with a new token and a fresh mirror (no queued commands).
                 await asyncio.wait_for(receiver, max(1, token.exp_s - time.time() - 30))
             finally:
                 self.connection = None
+                self.connection_session = None
                 for task in (receiver, joined):
                     task.cancel()
                 await asyncio.gather(receiver, joined, return_exceptions=True)
@@ -77,18 +99,23 @@ class ControllerService:
     async def run(self):
         attempt = None
         identity = None
+        session_uuid = None
         retry_at = 0
         loop = asyncio.get_running_loop()
         try:
             while True:
                 current = authenticated_client(self.app)
-                if current is not identity:
+                current_session = active_renderer_uuid(self.app) if self.hidden and current else None
+                if current is not identity or current_session != session_uuid:
                     if attempt:
                         attempt.cancel()
                         await asyncio.gather(attempt, return_exceptions=True)
                     attempt = None
                     identity = current
+                    session_uuid = current_session
                     retry_at = 0
+                    if self.hidden and identity and session_uuid is None:
+                        print("Hidden controller waiting. Select Loudness ALSA in the Qobuz app.")
                 if attempt and attempt.done():
                     try:
                         attempt.result()
@@ -98,8 +125,9 @@ class ControllerService:
                         print("Controller disconnected. Playback remains available.")
                     attempt = None
                     retry_at = loop.time() + self.retry_seconds
-                if identity and attempt is None and loop.time() >= retry_at:
-                    attempt = asyncio.create_task(self.connect(identity))
+                if (identity and (not self.hidden or session_uuid is not None)
+                        and attempt is None and loop.time() >= retry_at):
+                    attempt = asyncio.create_task(self.connect(identity, session_uuid))
                 await asyncio.sleep(self.poll_seconds)
         finally:
             if attempt:
@@ -108,6 +136,8 @@ class ControllerService:
 
     def get_controller(self):
         if self.connection and self.connection[0] is authenticated_client(self.app):
+            if self.hidden and self.connection_session != active_renderer_uuid(self.app):
+                return None
             return self.connection[1]
         return None
 
@@ -121,7 +151,7 @@ class ControllerService:
             return CommandResult(False, f"Controller command failed ({type(exc).__name__}).")
 
     async def command(self, line):
-        if not self.connection or self.connection[0] is not authenticated_client(self.app):
+        if self.get_controller() is None:
             print("Controller unavailable. Playback can still be controlled from the Qobuz app.")
             return
         _, controller, api = self.connection
@@ -181,7 +211,7 @@ async def run(args):
     app = create_app(args.config, args.device, args.decoder, args.quiet_qobuz)
     # Stable across reconnects, distinct from the configured renderer.
     device_uuid = uuid.uuid5(uuid.UUID(app._config.speakers[0].uuid), "Loudness Controller").bytes
-    service = ControllerService(app, device_uuid)
+    service = ControllerService(app, device_uuid, hidden=args.hidden_controller)
     async def stop_qobuz():
         for speaker in list(app._speakers):
             player = speaker._player
@@ -226,4 +256,6 @@ if __name__ == "__main__":
     parser.add_argument("--dsp", type=Path, default=Path("dsp.example.yaml"))
     parser.add_argument("--decoder", choices=("pyav", "flac"), default="pyav")
     parser.add_argument("--quiet-qobuz", action="store_true", help="Hide qobuz-proxy debug and info logs")
+    parser.add_argument("--hidden-controller", action="store_true",
+                        help="Experiment: explicit session join without controller device info")
     asyncio.run(run(parser.parse_args()))
