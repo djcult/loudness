@@ -165,6 +165,13 @@ git pull --ff-only
 sh mvp.sh
 ```
 
+For a quieter console, use `sh mvp.sh --quiet-qobuz`. This hides upstream
+qobuz-proxy debug and informational logs while preserving its warnings and
+errors and Loudness's own logs and console messages. Combine it with a device
+override using `sh mvp.sh hw:USB,0 --quiet-qobuz` or
+`sh mvp.sh --quiet-qobuz --device hw:USB,0`. The standalone `play.sh` accepts
+the same flag. Without the flag, the configured log level is unchanged.
+
 Stop other players or controllers that would compete for ALSA or the same
 speaker identity first. If a production `qobuz-proxy.service` is running,
 temporarily stop it with `sudo systemctl stop qobuz-proxy.service` and restore
@@ -343,7 +350,7 @@ To compare the reference FLAC decoder, use `LOUDNESS_DECODER=flac sh play.sh`.
 ## Validation and known limitations
 
 Run `uv run python -m unittest -v`. As of the current DSP MVP, the suite
-has 51 tests covering the upstream handoff, controller protocol, reconnect,
+has 53 tests covering the upstream handoff, controller protocol, reconnect,
 queue updates, source takeover, radio codecs, decoder/ALSA sample integrity,
 seeking, gapless joins, fixed volume and DSP responses and bypass. Tests
 use simulated servers and a private virtual ALSA file output; no Qobuz account

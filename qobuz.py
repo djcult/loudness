@@ -295,13 +295,28 @@ def loudness_factory(app: QobuzProxy, device: str | None = None, decoder="pyav",
         upstream_speaker.PlaybackCommandHandler = original_handler
 
 
-def create_app(config_path: Path, device: str | None, decoder: str):
+class QuietQobuzFilter(logging.Filter):
+    def filter(self, record):
+        upstream = record.name == "qobuz_proxy" or record.name.startswith("qobuz_proxy.")
+        return not upstream or record.levelno >= logging.WARNING
+
+
+def configure_logging(level, quiet_qobuz=False):
+    setup_logging(level)
+    if quiet_qobuz:
+        # Filter at the handler, so even explicitly configured child loggers
+        # cannot bypass the rule through propagation to the root logger.
+        for handler in logging.getLogger().handlers:
+            handler.addFilter(QuietQobuzFilter())
+
+
+def create_app(config_path: Path, device: str | None, decoder: str, quiet_qobuz=False):
     if decoder == "flac" and not shutil.which("flac"):
         raise SystemExit("Install the flac command first (sudo apt install flac).")
     if device is not None and not device.startswith("hw:"):
         raise SystemExit("Use an explicit ALSA hw: device, e.g. hw:Interface,0")
     config = playback_config(config_path)
-    setup_logging(config.logging.level)
+    configure_logging(config.logging.level, quiet_qobuz)
     log.warning("ALSA %s at fixed full digital level. Set volume on the amplifier.",
                 device or config.speakers[0].audio_device)
     app = QobuzProxy(config)
@@ -309,8 +324,8 @@ def create_app(config_path: Path, device: str | None, decoder: str):
     return app
 
 
-async def run(config_path: Path, device: str | None, decoder: str):
-    app = create_app(config_path, device, decoder)
+async def run(config_path: Path, device: str | None, decoder: str, quiet_qobuz=False):
+    app = create_app(config_path, device, decoder, quiet_qobuz)
     with loudness_factory(app, device, decoder):
         await app.run()
 
@@ -320,5 +335,6 @@ if __name__ == "__main__":
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--device", help="Override the configured hw: output for this run")
     parser.add_argument("--decoder", choices=("pyav", "flac"), default="pyav")
+    parser.add_argument("--quiet-qobuz", action="store_true", help="Hide qobuz-proxy debug and info logs")
     args = parser.parse_args()
-    asyncio.run(run(args.config, args.device, args.decoder))
+    asyncio.run(run(args.config, args.device, args.decoder, args.quiet_qobuz))

@@ -178,7 +178,7 @@ async def orchestrate(app, service, interactive=True, sources=None, player=None)
 
 
 async def run(args):
-    app = create_app(args.config, args.device, args.decoder)
+    app = create_app(args.config, args.device, args.decoder, args.quiet_qobuz)
     # Stable across reconnects, distinct from the configured renderer.
     device_uuid = uuid.uuid5(uuid.UUID(app._config.speakers[0].uuid), "Loudness Controller").bytes
     service = ControllerService(app, device_uuid)
@@ -225,4 +225,5 @@ if __name__ == "__main__":
     parser.add_argument("--radio", type=Path, default=Path("radio.example.yaml"))
     parser.add_argument("--dsp", type=Path, default=Path("dsp.example.yaml"))
     parser.add_argument("--decoder", choices=("pyav", "flac"), default="pyav")
+    parser.add_argument("--quiet-qobuz", action="store_true", help="Hide qobuz-proxy debug and info logs")
     asyncio.run(run(parser.parse_args()))

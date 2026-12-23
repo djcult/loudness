@@ -8,4 +8,8 @@ config="$QOBUZPROXY_DATA_DIR/alsa.yaml"
 if [ ! -e "$config" ]; then
     cp alsa.example.yaml "$config"
 fi
-exec uv run python qobuz.py --config "$config" ${1:+--device "$1"} --decoder "${LOUDNESS_DECODER:-pyav}"
+# Preserve the existing positional hw: device shorthand, then forward flags.
+case "${1-}" in
+    hw:*) device=$1; shift; set -- --device "$device" "$@" ;;
+esac
+exec uv run python qobuz.py --config "$config" --decoder "${LOUDNESS_DECODER:-pyav}" "$@"
