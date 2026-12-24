@@ -11,6 +11,7 @@ from audio.dsp import DspOutput, load_dsp
 from sources import SourceManager, load_stations
 from player_control import PlayerController, QobuzMediaSource
 from console import Console, read_commands
+from infrared import IrAmplifierController, load_infrared_settings
 
 async def orchestrate(app, player, interactive=True, sources=None, streamdeck=False, streamdeck_config=None):
     renderer = asyncio.create_task(app.run())
@@ -102,7 +103,9 @@ async def run(args):
         return next((speaker._backend for speaker in app._speakers
                      if isinstance(speaker._backend, QobuzSource)), None)
 
+    amplifier = IrAmplifierController(load_infrared_settings(args.infrared_config))
     player = PlayerController(sources, QobuzMediaSource(sources, service, backend),
+                              volume_controllers={"amplifier": amplifier},
                               volume_target=volume_target)
     player.spectrum = spectrum
     player.display_mode = display_mode
@@ -122,6 +125,8 @@ if __name__ == "__main__":
     parser.add_argument("--device")
     parser.add_argument("--radio", type=Path, default=Path("config.example/radio.yaml"))
     parser.add_argument("--dsp", type=Path, default=Path("config.example/dsp.yaml"))
+    parser.add_argument("--infrared-config", type=Path, default=Path("config.example/infrared.yaml"),
+                        help="Optional IR-Droid amplifier transmitter settings")
     parser.add_argument("--decoder", choices=("pyav", "flac"), default="pyav")
     parser.add_argument("--streamdeck", action="store_true", help="Enable the 15-key Stream Deck display and hidden controls")
     parser.add_argument("--streamdeck-config", type=Path, help="Stream Deck settings YAML")
