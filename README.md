@@ -1,12 +1,10 @@
-# Loudness
-
 ![LOUDNESS logo](assets/loudness.png)
 ![FORK ME logo](assets/fork-me.png)
 
-Loudness is a native audio player for the Raspberry Pi. It brings Qobuz Connect,
-internet radio and, eventually, local music together through one PCM playback
-architecture. It aims to preserve the audio signal by default while allowing
-optional DSP and flexible control surfaces.
+Loudness is a lightweight audio player intended to preserve audio bit-perfectly
+by default. Its modular architecture is designed to support multiple sources,
+controllers and audio backends. The current focus is ALSA output, Qobuz and
+internet radio sources, and Stream Deck control.
 
 **Development status:** working multi-source MVP. Qobuz playback, the shared-session
 controller, gapless playback and radio switching have been tried on the Pi.
