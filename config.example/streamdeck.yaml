@@ -26,3 +26,6 @@ spectrum_ceiling_db: -12
 # Volume buttons on the Stream Deck top row: auto, qobuz, amplifier or none.
 # auto prefers an available Qobuz volume controller, then an amplifier controller.
 volume_target: auto
+
+# Seconds for control icons to fade after release (0 disables fading).
+control_fade_seconds: 1.0
