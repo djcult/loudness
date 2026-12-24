@@ -3,6 +3,7 @@
 The transmitter is deliberately separate from any IR receiver or playback input.
 """
 import asyncio
+import os
 from dataclasses import dataclass
 from pathlib import Path
 import shutil
@@ -50,6 +51,7 @@ class IrAmplifierController:
 
     def available(self):
         return (self.settings.enabled and Path(self.settings.device).exists()
+                and os.access(self.settings.device, os.W_OK)
                 and shutil.which("ir-ctl") is not None)
 
     async def _send_once(self, code):
