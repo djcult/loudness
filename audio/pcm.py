@@ -6,7 +6,7 @@ import ctypes
 import ctypes.util
 import errno
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol
 
 log = logging.getLogger(__name__)
@@ -26,6 +26,9 @@ class PcmFormat:
     channels: int
     bits_per_sample: int
     total_samples: int | None = None
+    source_codec: str | None = field(default=None, compare=False)
+    source_bits: int | None = field(default=None, compare=False)
+    source_bitrate: int | None = field(default=None, compare=False)
 
 
 class PcmDevice(Protocol):

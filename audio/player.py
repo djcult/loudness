@@ -58,7 +58,7 @@ class AudioPlayer:
             self._warming.cancel()
             self._warming = None
         if self._prepared is not None:
-            blocks, _ = self._prepared
+            blocks, _, _ = self._prepared
             self._prepared = None
             task = asyncio.create_task(_call(blocks.close))
             self._cleanup.add(task)
@@ -85,7 +85,7 @@ class AudioPlayer:
                 prefix.append(data)
                 size += len(data)
             if prefix and self._warming is asyncio.current_task():
-                self._prepared = (blocks, prefix)
+                self._prepared = (blocks, prefix, fmt)
                 blocks = None
                 log.debug("Gapless: ready (%d bytes)", size)
         except Exception as exc:
@@ -93,6 +93,18 @@ class AudioPlayer:
         finally:
             if blocks is not None:
                 await _call(blocks.close)
+
+    def _log_format(self, fmt):
+        codec = fmt.source_codec or ("flac" if self.decoder == "flac" else "unknown")
+        bits = fmt.source_bits or (fmt.bits_per_sample if self.decoder == "flac" else None)
+        details = [f"{codec.upper()} {fmt.sample_rate / 1000:g} kHz"]
+        if bits:
+            details.append(f"{bits}-bit")
+        if fmt.source_bitrate and fmt.source_bitrate > 0:
+            details.append(f"{fmt.source_bitrate / 1000:g} kbps")
+        details.append({1: "mono", 2: "stereo"}.get(fmt.channels, f"{fmt.channels} channels"))
+        log.info("%s PCM: source=%s, container=%d-bit",
+                 self.decoder, "/".join(details), fmt.bits_per_sample)
 
     async def play(self, resource: PlayableResource, offset_ms: int, on_started) -> None:
         if offset_ms and not resource.seekable:
@@ -109,8 +121,7 @@ class AudioPlayer:
             rate = fmt.sample_rate
             await _call(self.pcm.open, fmt)
             self.audio_format = fmt
-            log.info("%s PCM: %d Hz, %d-bit container, %d channels",
-                     self.decoder, rate, fmt.bits_per_sample, fmt.channels)
+            self._log_format(fmt)
 
         def write(data):
             count = self.pcm.write(data)
@@ -177,11 +188,13 @@ class AudioPlayer:
                             if self._next:
                                 log.debug("Gapless: no compatible preview at EOF")
                             break
-                        blocks, prefix = self._prepared
+                        blocks, prefix, next_format = self._prepared
                         resource, transition = self._next
                         self._prepared = self._warming = self._next = None
                         offset_ms = frames = skipped_blocks = self.position_ms = 0
                         transition()
+                        self.audio_format = next_format
+                        self._log_format(next_format)
                         for data in prefix:
                             await consume(data)
                 finally:

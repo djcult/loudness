@@ -13,6 +13,23 @@ from .decoder import DecoderError, UrlRejected
 from .pcm import PcmFormat
 
 
+def _source_info(codec):
+    name = codec.name
+    bits = None
+    if name == "flac":
+        # FFmpeg exposes native FLAC STREAMINFO as 34 bytes of extradata.
+        extra = codec.extradata or b""
+        if len(extra) == 34:
+            bits = ((int.from_bytes(extra[10:18], "big") >> 36) & 31) + 1
+        elif len(extra) >= 42 and extra[:4] == b"fLaC":
+            from .decoder import parse_streaminfo
+            try:
+                bits = parse_streaminfo(extra).bits_per_sample
+            except DecoderError:
+                pass
+    return name, bits, codec.bit_rate or None
+
+
 def _blocks(container, stream, offset_ms, seek):
     rate = stream.codec_context.sample_rate
     target = offset_ms * rate // 1000
@@ -21,6 +38,7 @@ def _blocks(container, stream, offset_ms, seek):
         origin = stream.start_time or 0
         container.seek(origin + int(Fraction(target, rate) / stream.time_base), stream=stream)
 
+    name, bits, bitrate = _source_info(stream.codec_context)
     converter = None
     for frame in container.decode(stream):
         if seek:
@@ -47,7 +65,8 @@ def _blocks(container, stream, offset_ms, seek):
 
         for pcm in frames:
             channels = pcm.layout.nb_channels
-            fmt = PcmFormat(rate, channels, pcm.format.bits)
+            fmt = PcmFormat(rate, channels, pcm.format.bits, source_codec=name,
+                            source_bits=bits, source_bitrate=bitrate)
             if skip >= pcm.samples:
                 skip -= pcm.samples
                 # Return control between discarded frames so a long forward
