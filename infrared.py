@@ -22,6 +22,7 @@ class InfraredSettings:
     device: str = "/dev/lirc0"
     volume_down_code: int = 0x1611
     volume_up_code: int = 0x1610
+    press_interval_ms: int = 250
 
 
 def load_infrared_settings(path):
@@ -43,7 +44,10 @@ def load_infrared_settings(path):
     for label, code in (("volume_down", down), ("volume_up", up)):
         if type(code) is not int or not 0 <= code <= 0x1F7F:
             raise ValueError(f"transmit {label} must be an RC-5 code from 0 to 0x1f7f")
-    return InfraredSettings(enabled, device, down, up)
+    interval = data.get("press_interval_ms", 250)
+    if type(interval) is not int or not 0 <= interval <= 2000:
+        raise ValueError("infrared press_interval_ms must be an integer from 0 to 2000")
+    return InfraredSettings(enabled, device, down, up, interval)
 
 
 class IrAmplifierController:
@@ -52,6 +56,7 @@ class IrAmplifierController:
     def __init__(self, settings):
         self.settings = settings
         self.lock = asyncio.Lock()
+        self._last_press_end = None
 
     def available(self):
         return (self.settings.enabled and Path(self.settings.device).exists()
@@ -85,10 +90,16 @@ class IrAmplifierController:
         code = self.settings.volume_up_code if steps > 0 else self.settings.volume_down_code
         async with self.lock:
             try:
-                for index in range(abs(steps)):
-                    await self._send_once(code)
-                    if index + 1 < abs(steps):
-                        await asyncio.sleep(0.1)
+                loop = asyncio.get_running_loop()
+                for _ in range(abs(steps)):
+                    if self._last_press_end is not None:
+                        remaining = self.settings.press_interval_ms / 1000 - (loop.time() - self._last_press_end)
+                        if remaining > 0:
+                            await asyncio.sleep(remaining)
+                    try:
+                        await self._send_once(code)
+                    finally:
+                        self._last_press_end = loop.time()
             except Exception as exc:
                 log.warning("IR volume transmission failed (%s)", type(exc).__name__)
                 return CommandResult(False, f"IR volume transmission failed ({type(exc).__name__}).")
