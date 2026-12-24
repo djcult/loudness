@@ -25,7 +25,15 @@ def load_stations(path: Path):
         url = station["url"]
         if urlsplit(url).scheme not in ("http", "https") or not urlsplit(url).hostname:
             raise ValueError(f"Invalid HTTP(S) URL for {key}")
-        resources[key] = PlayableResource(url, title=station["name"], seekable=False, is_live=True)
+        image_url = station.get("image_url")
+        if image_url is None:
+            image_url = ""
+        if (not isinstance(image_url, str) or (image_url and
+                (not image_url.startswith(("http://", "https://"))
+                 or not urlsplit(image_url).hostname))):
+            raise ValueError(f"Invalid HTTP(S) image_url for {key}")
+        resources[key] = PlayableResource(url, title=station["name"], seekable=False,
+                                          is_live=True, artwork_url=image_url)
     return resources
 
 
@@ -36,7 +44,6 @@ class SourceManager:
         self.stations = stations
         self.stop_qobuz = stop_qobuz
         self.renderer_session = renderer_session
-        self.radio_session = None
         self.epoch = 0
         self.active = "qobuz"
         self.station = None
@@ -89,22 +96,29 @@ class SourceManager:
                 self.active = "switching"
                 await self.stop_qobuz()
                 self.active = "radio"
-                self.radio_session = self.renderer_session()
             await self._start_radio(station)
             return CommandResult(True, f"Selected radio preset {station}")
 
     async def remote_play(self, epoch, session, valid):
-        """Accept a PLAYING instruction received after the radio handover."""
+        """Accept a fresh PLAYING instruction from the currently active renderer."""
+        def current():
+            # Compare against live ownership, not the connection that was
+            # active when radio started. A later reactivation is legitimate.
+            return (epoch == self.epoch and valid() and session is not None
+                    and self.renderer_session() == session)
+
         async with self.lock:
-            if epoch != self.epoch or not valid():
+            if not current():
+                log.info("Qobuz takeover ignored: renderer ownership or source changed.")
                 return False
             if self.active == "qobuz":
                 return True
-            if self.active != "radio" or session != self.radio_session:
+            if self.active != "radio":
                 return False
             was_playing = self.radio_task is not None and not self.radio_task.done()
             await self._stop_radio()
-            if not valid():
+            if not current():
+                log.info("Qobuz takeover cancelled: renderer ownership or playback intent changed.")
                 if was_playing:
                     await self._start_radio(self.station)
                 return False

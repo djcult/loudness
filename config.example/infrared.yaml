@@ -1,0 +1,7 @@
+# Optional IR-Droid v3 transmitter for Audiolab amplifier volume.
+# Requires the Pi's ir-ctl utility and write access to the LIRC device.
+enabled: false
+device: "/dev/lirc0"
+transmit:
+  volume_down: 0x1611
+  volume_up: 0x1610

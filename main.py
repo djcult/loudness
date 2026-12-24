@@ -11,11 +11,16 @@ from audio.dsp import DspOutput, load_dsp
 from sources import SourceManager, load_stations
 from player_control import PlayerController, QobuzMediaSource
 from console import Console, read_commands
+from infrared import IrAmplifierController, load_infrared_settings
 
-async def orchestrate(app, player, interactive=True, sources=None):
+async def orchestrate(app, player, interactive=True, sources=None, streamdeck=False, streamdeck_config=None):
     renderer = asyncio.create_task(app.run())
     endpoint = Console(player)
     observer = asyncio.create_task(player.observe())
+    display = None
+    if streamdeck:
+        from streamdeck_endpoint import run_streamdeck
+        display = asyncio.create_task(run_streamdeck(player, config_path=streamdeck_config))
 
     async def command(line):
         try:
@@ -37,6 +42,9 @@ async def orchestrate(app, player, interactive=True, sources=None):
     finally:
         observer.cancel()
         tasks = [observer]
+        if display:
+            display.cancel()
+            tasks.append(display)
         if console:
             console.cancel()
             tasks.append(console)
@@ -67,7 +75,22 @@ async def run(args):
                     await backend.stop()
 
     dsp = load_dsp(args.dsp)
-    pcm = DspOutput(AlsaPcm(args.device or app._config.speakers[0].audio_device), dsp)
+    output = AlsaPcm(args.device or app._config.speakers[0].audio_device)
+    spectrum = None
+    display_mode = None
+    volume_target = "auto"
+    if args.streamdeck:
+        from streamdeck_endpoint import load_streamdeck_settings
+        try:
+            settings = load_streamdeck_settings(args.streamdeck_config)
+            from artwork_spectrum import SpectrumTap
+            spectrum = SpectrumTap(output, settings)
+            output = spectrum
+            display_mode = settings.display_mode
+            volume_target = settings.volume_target
+        except Exception as exc:
+            print(f"Spectrum unavailable ({type(exc).__name__}); playback continues.")
+    pcm = DspOutput(output, dsp)
     def renderer_session():
         for speaker in app._speakers:
             handler = speaker._playback_handler
@@ -80,19 +103,32 @@ async def run(args):
         return next((speaker._backend for speaker in app._speakers
                      if isinstance(speaker._backend, QobuzSource)), None)
 
-    player = PlayerController(sources, QobuzMediaSource(sources, service, backend))
+    amplifier = IrAmplifierController(load_infrared_settings(args.infrared_config))
+    player = PlayerController(sources, QobuzMediaSource(sources, service, backend),
+                              volume_controllers={"amplifier": amplifier},
+                              volume_target=volume_target)
+    player.spectrum = spectrum
+    player.display_mode = display_mode
+    volume_result = await player.sync_dsp_volume_adjustment()
+    if not volume_result.accepted and dsp.active_volume_adjustment_steps:
+        print(f"DSP volume adjustment unavailable ({volume_target}).")
     print("Sources: qobuz, radio <preset>, radio (list presets), source (current source), state.")
     await Console(player).command("dsp")
     with loudness_factory(app, args.device, args.decoder, sources), install_dual_role():
-        await orchestrate(app, player, interactive=sys.stdin.isatty(), sources=sources)
+        await orchestrate(app, player, interactive=sys.stdin.isatty(), sources=sources,
+                          streamdeck=args.streamdeck, streamdeck_config=args.streamdeck_config)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--device")
-    parser.add_argument("--radio", type=Path, default=Path("radio.example.yaml"))
-    parser.add_argument("--dsp", type=Path, default=Path("dsp.example.yaml"))
+    parser.add_argument("--radio", type=Path, default=Path("config.example/radio.yaml"))
+    parser.add_argument("--dsp", type=Path, default=Path("config.example/dsp.yaml"))
+    parser.add_argument("--infrared-config", type=Path, default=Path("config.example/infrared.yaml"),
+                        help="Optional IR-Droid amplifier transmitter settings")
     parser.add_argument("--decoder", choices=("pyav", "flac"), default="pyav")
+    parser.add_argument("--streamdeck", action="store_true", help="Enable the 15-key Stream Deck display and hidden controls")
+    parser.add_argument("--streamdeck-config", type=Path, help="Stream Deck settings YAML")
     parser.add_argument("--quiet-qobuz", action="store_true", help="Hide qobuz-proxy debug and info logs")
     asyncio.run(run(parser.parse_args()))

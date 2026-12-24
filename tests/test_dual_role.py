@@ -10,7 +10,7 @@ from qobuz_proxy import speaker
 from qobuz_proxy.connect.ws_manager import WsManager
 
 from dual_role import DualRoleManager, ControllerService, install_dual_role
-from test_controller import session, snapshot, report
+from tests.test_controller import session, snapshot, report
 from control_model import Action
 from player_control import PlayerController, QobuzMediaSource
 from sources import SourceManager

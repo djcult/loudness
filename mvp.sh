@@ -2,22 +2,41 @@
 set -eu
 cd "$(dirname "$0")"
 umask 077
-export QOBUZPROXY_DATA_DIR="$PWD/.probe"
-mkdir -p "$QOBUZPROXY_DATA_DIR"
-config="$QOBUZPROXY_DATA_DIR/alsa.yaml"
+# Keep account credentials outside the checkout and user settings in config/.
+export QOBUZPROXY_DATA_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/loudness"
+mkdir -p "$QOBUZPROXY_DATA_DIR" "$PWD/config"
+chmod 700 "$QOBUZPROXY_DATA_DIR"
+if [ -f "$QOBUZPROXY_DATA_DIR/credentials.json" ]; then
+    chmod 600 "$QOBUZPROXY_DATA_DIR/credentials.json"
+fi
+
+config="$PWD/config/alsa.yaml"
 if [ ! -e "$config" ]; then
-    cp alsa.example.yaml "$config"
+    cp config.example/alsa.yaml "$config"
 fi
-radio="$QOBUZPROXY_DATA_DIR/radio.yaml"
+radio="$PWD/config/radio.yaml"
 if [ ! -e "$radio" ]; then
-    cp radio.example.yaml "$radio"
+    cp config.example/radio.yaml "$radio"
 fi
-dsp="$QOBUZPROXY_DATA_DIR/dsp.yaml"
+dsp="$PWD/config/dsp.yaml"
 if [ ! -e "$dsp" ]; then
-    cp dsp.example.yaml "$dsp"
+    cp config.example/dsp.yaml "$dsp"
+fi
+infrared="$PWD/config/infrared.yaml"
+if [ ! -e "$infrared" ]; then
+    cp config.example/infrared.yaml "$infrared"
 fi
 # Preserve the existing positional hw: device shorthand, then forward flags.
 case "${1-}" in
     hw:*) device=$1; shift; set -- --device "$device" "$@" ;;
 esac
-exec uv run python main.py --config "$config" --radio "$radio" --dsp "$dsp" --decoder "${LOUDNESS_DECODER:-pyav}" "$@"
+for arg in "$@"; do
+    if [ "$arg" = "--streamdeck" ]; then
+        streamdeck="$PWD/config/streamdeck.yaml"
+        if [ ! -e "$streamdeck" ]; then
+            cp config.example/streamdeck.yaml "$streamdeck"
+        fi
+        exec uv run python main.py --config "$config" --radio "$radio" --dsp "$dsp" --infrared-config "$infrared" --streamdeck-config "$streamdeck" --decoder "${LOUDNESS_DECODER:-pyav}" "$@"
+    fi
+done
+exec uv run python main.py --config "$config" --radio "$radio" --dsp "$dsp" --infrared-config "$infrared" --decoder "${LOUDNESS_DECODER:-pyav}" "$@"

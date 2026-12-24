@@ -1,0 +1,31 @@
+# Seconds to hold the title before scrolling and at the end before restarting.
+scroll_start_hold_seconds: 2.5
+scroll_end_hold_seconds: 3.0
+# Target refresh rate and marquee velocity in virtual pixels per second.
+scroll_fps: 24
+scroll_speed_px_per_second: 48
+# Quoted RGB hex colour used for the track title.
+track_text_colour: "#666666"
+
+# Outline colour and width in pixels (0 disables the outline).
+track_text_outline_colour: "#000000"
+track_text_outline_width: 2
+
+# Upper two rows: percentage of artwork brightness removed (0–100).
+background_shading_percent: 65
+
+# Initial display: now_playing, spectrum_title or spectrum.
+display_mode: now_playing
+spectrum_fps: 40
+spectrum_shading_percent: 80
+spectrum_attack_ms: 15
+spectrum_decay_ms: 100
+spectrum_floor_db: -60
+spectrum_ceiling_db: -12
+
+# Volume buttons on the Stream Deck top row: auto, qobuz, amplifier or none.
+# auto prefers an available Qobuz volume controller, then an amplifier controller.
+volume_target: auto
+
+# Seconds for control icons to fade after release (0 disables fading).
+control_fade_seconds: 1.0

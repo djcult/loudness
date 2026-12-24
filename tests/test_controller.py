@@ -88,6 +88,13 @@ class ControllerTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("TEST-SECRET", self.output.getvalue())
         self.assertFalse(self.c.joined.is_set())
 
+    async def test_queue_snapshot_does_not_dump_tracks(self):
+        await self.c.handle(snapshot())
+        self.assertIn("Queue 4.2", self.output.getvalue())
+        self.assertNotIn("track 100", self.output.getvalue())
+        await self.c.command("queue", None)
+        self.assertIn("track 100", self.output.getvalue())
+
     async def test_transport_and_queue_invalidation(self):
         for msg in (session(), snapshot(), report(22)):
             await self.c.handle(msg)

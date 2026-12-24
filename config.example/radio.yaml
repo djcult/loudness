@@ -1,0 +1,33 @@
+stations:
+  lounge:
+    name: Pure Lounge
+    url: https://mscp4.live-streams.nl:8142/lounge.ogg
+    image_url: https://cdn.sanity.io/images/orhkaa59/production/5465a3c3ce8affa109f895bc7a9fa113518d1c97-500x500.png?h=1200&w=1200
+  salad:
+    name: SomaFM Groove Salad
+    url: https://hls.somafm.com/hls/groovesalad/FLAC/program.m3u8
+    image_url: https://somafm.com/logos/400/groovesalad400.png
+  radiotrance:
+    name: Radio Club 80 Trance
+    url: https://stream.radioclub80.cl:8052/trance80.flac
+    image_url: https://cdn.sanity.io/images/orhkaa59/production/5df09f092acc1333311af6229c687f3f2bcdde6a-540x540.jpg?q=75&w=3840
+  lapfox:
+    name: LapFox Radio
+    url: https://radio.lapfoxradio.com/radio/8000/stream-flac.flac
+    image_url: https://lapfoxradio.com/lapfox-radio-icon-black.png
+  bfm:
+    name: 95bFM Auckland
+    url: https://streams.95bfm.com/stream112
+    image_url: https://station-images-prod.radio-assets.com/2160/95bfm.jpeg?version=181412bcc0712339b5f98bdc6bb489ea94631f29
+  isekoi:
+    name: ISEKOI Radio - Chill Zone
+    url: https://public.isekoi-radio.com/listen/chill/radio.flac
+    image_url: https://cdn-profiles.tunein.com/s331545/images/logod.png?t=638735633110000000
+  nts1:
+    name: NTS 1
+    url: https://stream-relay-geo.ntslive.net/stream?client=direct
+    image_url: https://upload.wikimedia.org/wikipedia/commons/thumb/2/20/NTS_Radio_logo.svg/500px-NTS_Radio_logo.svg.png
+  nts2:
+    name: NTS 2
+    url: https://stream-relay-geo.ntslive.net/stream2?client=direct
+    image_url: https://upload.wikimedia.org/wikipedia/commons/thumb/2/20/NTS_Radio_logo.svg/500px-NTS_Radio_logo.svg.png

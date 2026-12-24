@@ -4,7 +4,7 @@ import asyncio
 import importlib
 from contextlib import asynccontextmanager
 
-from control_model import Action, CommandResult, MediaSource, PlayerState, QueueItem, SourceState, Status, Track
+from control_model import Action, CommandResult, MediaSource, PlayerState, QueueItem, SourceState, Status, Track, VolumeRouter
 
 
 class QobuzMediaSource:
@@ -54,7 +54,7 @@ class RadioMediaSource:
 
     def snapshot(self):
         m = self.manager
-        items = tuple(QueueItem(key, Track(key, resource.title))
+        items = tuple(QueueItem(key, Track(key, resource.title, artwork_url=resource.artwork_url))
                       for key, resource in m.stations.items())
         track = next((item.track for item in items if item.id == m.station), None)
         fmt = m.radio_player.audio_format if m.radio_status is Status.PLAYING else None
@@ -74,7 +74,7 @@ class RadioMediaSource:
 class PlayerController:
     """One in-process API for any endpoint. A command addresses the selected source."""
 
-    def __init__(self, manager, qobuz: QobuzMediaSource):
+    def __init__(self, manager, qobuz: QobuzMediaSource, volume_controllers=None, volume_target="auto"):
         self.manager = manager
         self.sources: dict[str, MediaSource] = {
             "qobuz": qobuz, "radio": RadioMediaSource(manager)
@@ -83,6 +83,10 @@ class PlayerController:
         self._subscribers = set()
         self._last = None
         self._commands = asyncio.Lock()
+        self.volume = VolumeRouter(volume_controllers, volume_target)
+        self._applied_dsp_volume_steps = {}
+        self._volume_adjustment_lock = asyncio.Lock()
+        self._observed_volume_controller = self.volume.selected_name
 
     def get_state(self):
         active = self.manager.active
@@ -120,8 +124,13 @@ class PlayerController:
 
     async def observe(self, interval=.25):
         # Read existing authoritative state at a bounded rate; no extra network
-        # requests and no callbacks on the native audio worker.
+        # requests and no callbacks on the native audio worker. Reconcile profile
+        # offsets only when automatic/explicit controller availability changes.
         while True:
+            selected_volume_controller = self.volume.selected_name
+            if selected_volume_controller != self._observed_volume_controller:
+                self._observed_volume_controller = selected_volume_controller
+                await self.sync_dsp_volume_adjustment()
             self._publish()
             await asyncio.sleep(interval)
 
@@ -136,6 +145,16 @@ class PlayerController:
                 return await source.execute(action, position_ms)
             finally:
                 self._publish()
+
+    @property
+    def volume_available(self):
+        return self.volume.available
+
+    def set_volume_target(self, target):
+        self.volume.set_target(target)
+
+    async def change_volume(self, steps):
+        return await self.volume.change(steps)
 
     async def play(self): return await self.execute(Action.PLAY)
     async def pause(self): return await self.execute(Action.PAUSE)
@@ -153,6 +172,44 @@ class PlayerController:
             finally:
                 self._publish()
 
+    async def sync_dsp_volume_adjustment(self):
+        async with self._volume_adjustment_lock:
+            return await self._sync_dsp_volume_adjustment()
+
+    async def _sync_dsp_volume_adjustment(self):
+        """Keep profile offsets on the selected backend and remove stale offsets."""
+        dsp = self.manager.dsp
+        desired = dsp.active_volume_adjustment_steps if dsp is not None else 0
+        selected = self.volume.selected_name
+
+        # Remove this profile's offset from any backend that is no longer selected
+        # before applying it elsewhere; otherwise auto-routing could double it.
+        for name, applied in tuple(self._applied_dsp_volume_steps.items()):
+            if name != selected or desired == 0:
+                try:
+                    result = await self.volume.change_on(name, -applied)
+                except Exception as exc:
+                    return CommandResult(False, f"Volume adjustment failed ({type(exc).__name__}).")
+                if not result.accepted:
+                    return result
+                del self._applied_dsp_volume_steps[name]
+
+        if desired == 0:
+            return CommandResult(True)
+        if selected is None:
+            return CommandResult(False, "Volume control is unavailable.")
+        applied = self._applied_dsp_volume_steps.get(selected, 0)
+        delta = desired - applied
+        if delta == 0:
+            return CommandResult(True)
+        try:
+            result = await self.volume.change_on(selected, delta)
+        except Exception as exc:
+            return CommandResult(False, f"Volume adjustment failed ({type(exc).__name__}).")
+        if result.accepted:
+            self._applied_dsp_volume_steps[selected] = desired
+        return result
+
     async def set_dsp(self, enabled=None, profile=None):
         async with self._commands:
             dsp = self.manager.dsp
@@ -168,8 +225,12 @@ class PlayerController:
             if profile is not None:
                 dsp.selected = profile
             dsp.enabled = enabled
+            volume_result = await self.sync_dsp_volume_adjustment()
             self._publish()
-            return CommandResult(True, f"DSP: {dsp.active or 'off (bit-perfect bypass)'}")
+            message = f"DSP: {dsp.active or 'off (bit-perfect bypass)'}"
+            if not volume_result.accepted:
+                message += f" · volume adjustment unavailable ({self.volume.target})"
+            return CommandResult(True, message)
 
     async def toggle_dsp(self):
         return await self.set_dsp()

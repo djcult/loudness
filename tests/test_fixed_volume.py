@@ -46,7 +46,7 @@ class FixedVolumeTest(unittest.IsolatedAsyncioTestCase):
                 playback_config(path)
 
     async def test_fixed_on_selection_reconnect_and_reselection(self):
-        config = playback_config(Path(__file__).with_name("alsa.example.yaml"))
+        config = playback_config(Path(__file__).resolve().parents[1] / "config.example/alsa.yaml")
         app = QobuzProxy(config)
         speaker = upstream.Speaker(config.speakers[0], Mock(), "test")
         tokens = upstream.ConnectTokens(session_id="00000000-0000-4000-8000-000000000001")
@@ -85,7 +85,7 @@ class FixedVolumeTest(unittest.IsolatedAsyncioTestCase):
         self.assertIs(upstream.BackendFactory, BackendFactory)
 
     async def test_other_devices_delegate_and_unsafe_config_fails(self):
-        config = playback_config(Path(__file__).with_name("alsa.example.yaml"))
+        config = playback_config(Path(__file__).resolve().parents[1] / "config.example/alsa.yaml")
         app = QobuzProxy(config)
         component = upstream.Speaker(config.speakers[0], Mock(), "test")._build_component_config()
         with loudness_factory(app, "hw:TEST,0") as factory:

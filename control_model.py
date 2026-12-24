@@ -77,3 +77,60 @@ class MediaSource(Protocol):
     def snapshot(self) -> SourceState: ...
     async def select(self, preset: str | None = None) -> CommandResult: ...
     async def execute(self, action: Action, position_ms: int | None = None) -> CommandResult: ...
+
+
+class VolumeController(Protocol):
+    """Optional hardware or player volume control exposed to input endpoints."""
+
+    def available(self) -> bool: ...
+    async def change(self, steps: int) -> CommandResult: ...
+
+
+class VolumeRouter:
+    """Select an available volume backend without coupling it to playback."""
+
+    TARGETS = ("auto", "qobuz", "amplifier", "none")
+
+    def __init__(self, controllers=None, target="auto"):
+        self.controllers = dict(controllers or {})
+        self.set_target(target)
+
+    def set_target(self, target):
+        if target not in self.TARGETS:
+            raise ValueError("volume target must be auto, qobuz, amplifier or none")
+        self.target = target
+
+    @staticmethod
+    def _available(controller):
+        return controller is not None and controller.available()
+
+    @property
+    def selected_name(self):
+        if self.target == "none":
+            return None
+        names = ("qobuz", "amplifier") if self.target == "auto" else (self.target,)
+        return next((name for name in names
+                     if self._available(self.controllers.get(name))), None)
+
+    @property
+    def selected(self):
+        name = self.selected_name
+        return self.controllers.get(name) if name is not None else None
+
+    @property
+    def available(self):
+        return self.selected is not None
+
+    async def change_on(self, name, steps):
+        controller = self.controllers.get(name)
+        if not self._available(controller):
+            return CommandResult(False, f"Volume controller unavailable: {name}.")
+        if type(steps) is not int or steps == 0:
+            return CommandResult(False, "Volume change must be a non-zero integer.")
+        return await controller.change(steps)
+
+    async def change(self, steps):
+        name = self.selected_name
+        if name is None:
+            return CommandResult(False, "Volume control is unavailable.")
+        return await self.change_on(name, steps)

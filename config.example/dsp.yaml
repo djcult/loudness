@@ -3,6 +3,8 @@ enabled: false
 profile: loudness
 profiles:
   loudness:
+    # Optional source volume-button steps while this profile is active.
+    volume_adjustment_steps: 1
     preamp_db: -6.0
     filters:
       - type: low_shelf

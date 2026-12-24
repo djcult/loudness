@@ -1,6 +1,7 @@
 import asyncio
 import shutil
 import subprocess
+import tempfile
 
 from aiohttp import web
 from aiohttp.test_utils import TestServer
@@ -92,9 +93,26 @@ class SourcesTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(manager.qobuz_allowed())
 
     def test_presets(self):
-        stations = load_stations(Path(__file__).with_name("radio.example.yaml"))
-        self.assertEqual(list(stations), ["lounge", "salad", "radiotrance", "lapfox", "bfm", "isekoi"])
+        stations = load_stations(Path(__file__).resolve().parents[1] / "config.example/radio.yaml")
+        self.assertEqual(list(stations), ["lounge", "salad", "radiotrance", "lapfox", "bfm", "isekoi", "nts1", "nts2"])
         self.assertTrue(all(s.is_live and not s.seekable for s in stations.values()))
+        self.assertTrue(all(s.artwork_url.startswith("https://") for s in stations.values()))
+        self.assertNotEqual(stations["nts1"].uri, stations["nts2"].uri)
+
+    def test_optional_station_artwork(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "radio.yaml"
+            base = "stations:\n  test:\n    name: Test\n    url: https://example.invalid/stream\n"
+            for extra in ("", "    image_url: null\n", '    image_url: ""\n'):
+                path.write_text(base + extra)
+                self.assertEqual(load_stations(path)["test"].artwork_url, "")
+            path.write_text(base + "    image_url: https://example.invalid/logo.png\n")
+            self.assertEqual(load_stations(path)["test"].artwork_url,
+                             "https://example.invalid/logo.png")
+            for bad in ("false", "42", "file:///tmp/logo", "https://", "'not a URL'"):
+                path.write_text(base + f"    image_url: {bad}\n")
+                with self.assertRaisesRegex(ValueError, "image_url"):
+                    load_stations(path)
 
     @unittest.skipUnless(shutil.which("ffmpeg"), "Install ffmpeg for radio codec tests")
     async def test_real_http_radio_decoding(self):
