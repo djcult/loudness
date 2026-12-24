@@ -7,9 +7,9 @@ optional DSP and flexible control surfaces.
 
 **Development status:** working multi-source MVP. Qobuz playback, the shared-session
 controller, gapless playback and radio switching have been tried on the Pi.
-The console is the current control endpoint. A Stream Deck endpoint
-is available on the development branch. Local music playback, infrared control
-and external controller APIs are future work. An internal
+The console and a Stream Deck endpoint are available on the development branch.
+IR-Droid volume sending is optional; IR receiving, local music playback and
+external controller APIs remain future work. An internal
 unified player control/state interface is implemented.
 
 ## Architecture
@@ -140,14 +140,14 @@ diagnostic option. PyAV is the default, and radio always uses PyAV.
 | DSP | Native-rate shelf and peak filters, profile selection, preamp and live fades. Automated frequency-response and PCM tests passed; confirm Pi performance and listening behaviour. |
 | Local files | PyAV file decoding and seeking tested. A browsable local source, its own queue and controller are still to be implemented. |
 | Unified state and events | Internal Python facade, source adapters, capability-aware commands, immutable snapshots and latest-state subscriptions implemented. |
-| Control endpoints | Console and Stream Deck display with hidden transport controls implemented. IR receiver, amplifier volume backend and web/API endpoints remain optional integrations. |
+| Control endpoints | Console, Stream Deck display and hidden transport controls implemented. Optional IR-Droid amplifier volume sending is integrated; IR receiving and web/API endpoints remain future work. |
 | Audio observers | Planned. Add non-blocking PCM observation for spectrum visualisation, without degrading the playback path. |
 | Deployment | Main branch and MVP launcher. Service configuration, packaging, long-running resilience and observability remain. |
 
 The internal control boundary allows hardware and UI endpoints to work
-consistently across sources. A future IR receiver is an input controller; an
-IR transmitter is an optional amplifier volume backend. They can share hardware
-while remaining separate interfaces. The volume router chooses an available
+consistently across sources. The optional IR-Droid transmitter is an amplifier
+volume backend; a future IR receiver will be a separate input controller. They
+can share hardware while remaining separate interfaces. The volume router chooses an available
 Qobuz or amplifier backend according to the configured target. Volume routing
 does not depend on the active playback source.
 
@@ -155,7 +155,9 @@ does not depend on the active playback source.
 
 Use Raspberry Pi OS, Git, uv, Python 3.10+ and libasound. The Python dependencies
 include PyAV, NumPy and SciPy. The optional FLAC reference decoder and byte-capture
-tests require the `flac` command; radio codec fixture tests use `ffmpeg`.
+tests require the `flac` command; radio codec fixture tests use `ffmpeg`. IR
+volume sending additionally needs the Pi's `ir-ctl` utility and access to its
+LIRC device.
 
 ```sh
 sudo apt install alsa-utils flac ffmpeg
@@ -247,6 +249,24 @@ current build does not register Qobuz or IR amplifier volume backends; the
 interface is ready for those optional integrations. Set `none` to disable
 volume actions on the Stream Deck.
 
+### Optional IR-Droid volume sending
+
+The optional transmitter uses the same IR-Droid v3 and Audiolab RC-5 codes
+from the earlier controller implementation. Install the Linux IR tools and
+confirm the device path reported on the Pi:
+
+```sh
+sudo apt install ir-keytable
+ls -l /dev/lirc*
+```
+
+Enable sending in the generated `config/infrared.yaml` and check the device and
+two RC-5 codes. The example defaults to `/dev/lirc0`, volume down `0x1611`
+and volume up `0x1610`. Ensure the Loudness service user can write to the LIRC
+device. This integration sends volume commands only; it does not start an IR
+receiver. With `volume_target: auto`, the amplifier backend is selected when
+available because the current Qobuz renderer has fixed volume.
+
 Automated tests use Pillow and a simulated device; run
 `uv run python -m unittest -v` to include the rendering tests.
 
@@ -261,7 +281,7 @@ Restart the MVP to reload edited YAML.
 | `config/alsa.yaml` ([example](config.example/alsa.yaml)) | Single Qobuz speaker, name, UUID, quality, ports and hardware output |
 | `config/radio.yaml` ([example](config.example/radio.yaml)) | Radio station IDs, names, stream URLs, optional image URLs and order |
 | `config/streamdeck.yaml` ([example](config.example/streamdeck.yaml)) | Display, spectrum and volume routing settings |
-| `config/dsp.yaml` ([example](config.example/dsp.yaml)) | DSP profiles, selected profile and enabled-by-default flag |
+| `config/dsp.yaml` ([example](config.example/dsp.yaml)) | DSP profiles, volume step offsets and enabled-by-default flag |\n| `config/infrared.yaml` ([example](config.example/infrared.yaml)) | Optional IR-Droid transmitter device and RC-5 volume codes |
 | `~/.local/state/loudness/credentials.json` | Cached sign-in managed by qobuz-proxy (uses `$XDG_STATE_HOME/loudness` if set) |
 
 New installations default the shared device name to `LOUDNESS`. Edit the
@@ -420,8 +440,8 @@ applied. While DSP is active, controller availability changes trigger
 reconciliation: the old backend's offset is removed before the new backend gets
 the active profile's offset. If the old backend is unavailable, the new offset
 is held back to avoid double adjustment; it can be reconciled when the old
-backend is available again. The currently registered controller set is empty,
-so connect a Qobuz or amplifier volume backend before relying on this setting.
+backend is available again. The IR-Droid amplifier backend is available when enabled in
+`config/infrared.yaml`; Qobuz volume remains fixed in this build.
 
 ```yaml
 enabled: false
