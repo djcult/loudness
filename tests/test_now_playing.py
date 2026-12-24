@@ -74,6 +74,27 @@ class MarqueeTest(unittest.TestCase):
         self.assertEqual(renderer._text.getpixel((0, 0)), 0)
         self.assertIsNone(renderer.render("I", artwork, 1))
 
+    def test_configurable_background_shading(self):
+        from PIL import Image
+        from now_playing import NowPlayingRenderer
+        from streamdeck_endpoint import load_streamdeck_settings
+        artwork = Image.new("RGB", (300, 300), (200, 100, 40))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "streamdeck.yaml"
+            for percent, expected in ((0, (200, 100, 40)), (50, (100, 50, 20)),
+                                      (100, (0, 0, 0))):
+                path.write_text(f"background_shading_percent: {percent}\n")
+                settings = load_streamdeck_settings(path)
+                renderer = NowPlayingRenderer((72, 72),
+                    background_shading_percent=settings.background_shading_percent)
+                tiles = renderer.render("", artwork, 0)
+                self.assertTrue(all(t.getpixel((0, 0)) == expected for t in tiles[:10]))
+                self.assertTrue(all(t.getpixel((0, 0)) == (200, 100, 40) for t in tiles[10:]))
+            for bad in ("-1", "101", "true", ".nan"):
+                path.write_text("background_shading_percent: " + bad)
+                with self.assertRaises(ValueError):
+                    load_streamdeck_settings(path)
+
     def test_configurable_outline(self):
         from PIL import Image
         from now_playing import NowPlayingRenderer

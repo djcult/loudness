@@ -202,7 +202,7 @@ sh mvp.sh --quiet-qobuz --streamdeck
 
 It reads the common PlayerController state subscription. Album artwork is
 cropped to fill the complete gap-aware 5×3 canvas; the upper two rows are dimmed
-by 65%, while the bottom row retains normal artwork brightness with bold uppercase
+by 65% by default, while the bottom row retains normal artwork brightness with bold uppercase
 track title with a thin black outline on the same virtual canvas (30-pixel
 physical key gaps are omitted from both artwork and text). Japanese/CJK track
 titles use Noto Sans CJK JP Bold when installed; Latin titles retain DejaVu
@@ -228,11 +228,12 @@ scroll_speed_px_per_second: 48
 track_text_colour: "#666666"
 track_text_outline_colour: "#000000"
 track_text_outline_width: 2
+background_shading_percent: 65
 ```
 
 The refresh interval includes render and USB time; slower hardware may miss
 frames rather than queue them. Existing files missing the new fields get the
-defaults automatically. Both title and outline colours are quoted RGB hex codes. Outline width is 0–8 pixels (0 disables it). A lighter
+defaults automatically. Background shading accepts 0–100 percent (0 is unchanged artwork, 100 is black) and affects only the upper two rows. Both title and outline colours are quoted RGB hex codes. Outline width is 0–8 pixels (0 disables it). A lighter
 shade can improve contrast on bright artwork.
 
 Automated tests use Pillow and a simulated device; run

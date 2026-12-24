@@ -49,7 +49,8 @@ class NowPlayingRenderer:
 
     def __init__(self, key_size, gap=GAP, start_hold=START_HOLD_SECONDS,
                  end_hold=END_HOLD_SECONDS, speed=SCROLL_SPEED,
-                 text_colour=TRACK_TEXT_COLOUR, outline_colour="#000000", outline_width=2):
+                 text_colour=TRACK_TEXT_COLOUR, outline_colour="#000000", outline_width=2,
+                 background_shading_percent=65):
         self.key_size = key_size
         self.gap = gap
         self.start_hold = start_hold
@@ -61,6 +62,7 @@ class NowPlayingRenderer:
         self.height = h
         self.padding = max(2, w // 10)
         self.font_size = max(8, round(h * .66))
+        self.background_shading = background_shading_percent / 100
         self.outline_width = outline_width
         self.outline_colour = ImageColor.getrgb(outline_colour)
         self.font = ImageFont.truetype(FONT, self.font_size)
@@ -113,7 +115,7 @@ class NowPlayingRenderer:
             self._strip = canvas.crop((0, strip_top, self.width, canvas.height))
             if artwork is not None:
                 upper = canvas.crop((0, 0, self.width, strip_top))
-                canvas.paste(Image.blend(upper, Image.new("RGB", upper.size), .65), (0, 0))
+                canvas.paste(Image.blend(upper, Image.new("RGB", upper.size), self.background_shading), (0, 0))
             self._tiles = slice_tiles(canvas, self.key_size, self.gap)
             self._last = None
         if title != self._title:

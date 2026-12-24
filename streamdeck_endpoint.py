@@ -27,6 +27,7 @@ class StreamDeckSettings:
     track_text_colour: str = "#666666"
     track_text_outline_colour: str = "#000000"
     track_text_outline_width: int = 2
+    background_shading_percent: float = 65
 
 
 def load_streamdeck_settings(path=None):
@@ -63,6 +64,7 @@ def load_streamdeck_settings(path=None):
         colour("track_text_colour", defaults.track_text_colour),
         colour("track_text_outline_colour", defaults.track_text_outline_colour),
         width,
+        number("background_shading_percent", defaults.background_shading_percent, 0, 100),
     )
 
 
@@ -138,7 +140,8 @@ class DeckOutput:
             speed=settings.scroll_speed_px_per_second,
             text_colour=settings.track_text_colour,
             outline_colour=settings.track_text_outline_colour,
-            outline_width=settings.track_text_outline_width)
+            outline_width=settings.track_text_outline_width,
+            background_shading_percent=settings.background_shading_percent)
         deck.reset()
         deck.set_brightness(50)
 

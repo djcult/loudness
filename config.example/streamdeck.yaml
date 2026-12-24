@@ -10,3 +10,6 @@ track_text_colour: "#666666"
 # Outline colour and width in pixels (0 disables the outline).
 track_text_outline_colour: "#000000"
 track_text_outline_width: 2
+
+# Upper two rows: percentage of artwork brightness removed (0–100).
+background_shading_percent: 65
