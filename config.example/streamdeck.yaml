@@ -22,3 +22,7 @@ spectrum_attack_ms: 15
 spectrum_decay_ms: 100
 spectrum_floor_db: -60
 spectrum_ceiling_db: -12
+
+# Volume buttons on the Stream Deck top row: auto, qobuz, amplifier or none.
+# auto prefers an available Qobuz volume controller, then an amplifier controller.
+volume_target: auto
