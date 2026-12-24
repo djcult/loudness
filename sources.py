@@ -101,6 +101,7 @@ class SourceManager:
                 self.active = "switching"
                 await self.stop_qobuz()
                 self.active = "radio"
+            log.info("Selected radio preset %s", station)
             await self._start_radio(station)
             return CommandResult(True, f"Selected radio preset {station}")
 
@@ -114,7 +115,7 @@ class SourceManager:
 
         async with self.lock:
             if not current():
-                log.info("Qobuz takeover ignored: renderer ownership or source changed.")
+                log.debug("Qobuz takeover ignored: renderer ownership or source changed.")
                 return False
             if self.active == "qobuz":
                 return True
@@ -123,12 +124,12 @@ class SourceManager:
             was_playing = self.radio_task is not None and not self.radio_task.done()
             await self._stop_radio()
             if not current():
-                log.info("Qobuz takeover cancelled: renderer ownership or playback intent changed.")
+                log.debug("Qobuz takeover cancelled: renderer ownership or playback intent changed.")
                 if was_playing:
                     await self._start_radio(self.station)
                 return False
             self.active = "qobuz"
-            print("Qobuz Play received. Switched source to Qobuz.")
+            log.info("Qobuz Play received. Switched source to Qobuz.")
             return True
 
     async def select_qobuz(self):
@@ -136,6 +137,7 @@ class SourceManager:
             self.epoch += 1
             await self._stop_radio()
             self.active = "qobuz"
+            log.info("Selected Qobuz source")
             return CommandResult(True, "Qobuz selected. Start playback from the app or type play.")
 
     async def shutdown(self):

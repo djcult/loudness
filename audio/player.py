@@ -78,7 +78,7 @@ class AudioPlayer:
                     break
                 fmt, data = block
                 if fmt != output:
-                    log.info("Gapless: format change, using normal advance")
+                    log.debug("Gapless: format change, using normal advance")
                     return
                 if not data:
                     continue
@@ -87,7 +87,7 @@ class AudioPlayer:
             if prefix and self._warming is asyncio.current_task():
                 self._prepared = (blocks, prefix)
                 blocks = None
-                log.info("Gapless: ready (%d bytes)", size)
+                log.debug("Gapless: ready (%d bytes)", size)
         except Exception as exc:
             log.warning("Gapless: prefetch failed (%s), using normal advance", type(exc).__name__)
         finally:
@@ -175,7 +175,7 @@ class AudioPlayer:
                         # or wait here for an incomplete network request.
                         if not self._prepared:
                             if self._next:
-                                log.info("Gapless: no compatible preview at EOF")
+                                log.debug("Gapless: no compatible preview at EOF")
                             break
                         blocks, prefix = self._prepared
                         resource, transition = self._next

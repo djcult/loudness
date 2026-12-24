@@ -162,6 +162,7 @@ class ControllerService:
         try:
             return await controller.transport(action, position_ms)
         except Exception as exc:
+            log.warning("Controller transport failed (%s)", type(exc).__name__)
             return CommandResult(False, f"Controller command failed ({type(exc).__name__}).")
 
     async def command(self, line):
@@ -179,4 +180,5 @@ class ControllerService:
         try:
             await controller.command(line, self.identity())
         except Exception as exc:
+            log.warning("Controller command failed (%s)", type(exc).__name__)
             print(f"Controller command failed ({type(exc).__name__}). Try again when connected.")

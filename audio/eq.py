@@ -89,7 +89,7 @@ class ClippingMonitor:
     def flush(self):
         if not self.count:
             return
-        logging.getLogger("audio.eq").error(
+        logging.getLogger("audio.eq").warning(
             "DSP clipping: profile=%s rate=%d Hz clipped_samples=%d peak=%+.3f dBFS",
             self.profile or "off (fade)", self.fmt.sample_rate, self.count,
             20 * math.log10(self.peak))

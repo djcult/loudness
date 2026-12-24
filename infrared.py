@@ -3,6 +3,7 @@
 The transmitter is deliberately separate from any IR receiver or playback input.
 """
 import asyncio
+import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -10,6 +11,9 @@ import shutil
 
 import yaml
 from control_model import CommandResult
+
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -86,5 +90,7 @@ class IrAmplifierController:
                     if index + 1 < abs(steps):
                         await asyncio.sleep(0.1)
             except Exception as exc:
+                log.warning("IR volume transmission failed (%s)", type(exc).__name__)
                 return CommandResult(False, f"IR volume transmission failed ({type(exc).__name__}).")
+        log.debug("Sent %d IR volume step(s)", steps)
         return CommandResult(True, f"Sent {abs(steps)} IR volume step(s).")

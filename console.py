@@ -4,6 +4,7 @@ import asyncio
 import sys
 
 from control_model import Action
+from diagnostics import active_logging
 
 
 def show_queue(state):
@@ -17,11 +18,40 @@ def show_queue(state):
               + (f" — {track.artist}" if track.artist else ""))
 
 
+def logging_command(line):
+    manager = active_logging()
+    if manager is None:
+        print("Logging unavailable.")
+        return
+    args = line.split()[1:]
+    try:
+        if not args:
+            pass
+        elif args == ["on"] or args == ["off"]:
+            manager.set_enabled(args == ["on"])
+        elif args[0] == "tail" and len(args) <= 2:
+            print(manager.tail(int(args[1]) if len(args) == 2 else 30))
+            return
+        elif len(args) == 2 and args[0] == "qobuz":
+            manager.set_qobuz_level(args[1])
+        elif len(args) == 1:
+            manager.set_console_level(args[0])
+        else:
+            raise ValueError("Invalid logging command")
+    except ValueError:
+        print("Use logs [on|off|debug|info|warning|error|qobuz <level>|tail [1–500]].")
+        return
+    print(manager.status())
+
+
 class Console:
     def __init__(self, player):
         self.player = player
 
     async def command(self, line):
+        if line == "logs" or line.startswith("logs "):
+            logging_command(line)
+            return
         if line == "display" or line.startswith("display "):
             from streamdeck_endpoint import DISPLAY_MODES, next_display_mode
             current = getattr(self.player, "display_mode", None)
@@ -83,7 +113,7 @@ class Console:
             try:
                 action = Action(line)
             except ValueError:
-                print("Commands: state, source, qobuz, radio, queue, play, pause, next, prev, seek <ms>, dsp, dsp <profile|off>, titles, refresh, session-check, display [mode], quit.")
+                print("Commands: state, source, qobuz, radio, queue, play, pause, next, prev, seek <ms>, dsp, dsp <profile|off>, titles, refresh, session-check, display [mode], logs [options], quit.")
                 return
             result = await self.player.execute(action)
         if result.message:

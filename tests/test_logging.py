@@ -8,25 +8,88 @@ import tempfile
 import unittest
 
 
-class QuietLoggingTest(unittest.TestCase):
-    def test_quiet_filter_only_hides_upstream_low_priority(self):
+class LoggingTest(unittest.TestCase):
+    def test_independent_console_file_thresholds_and_interactive_commands(self):
         code = """
+import asyncio
 import logging
+from pathlib import Path
 import sys
-from qobuz import configure_logging
-configure_logging('debug', sys.argv[1] == 'quiet')
-for name in ('qobuz_proxy', 'qobuz_proxy.playback.player', 'loudness', 'audio.player'):
-    logger = logging.getLogger(name)
-    logger.setLevel(logging.DEBUG)
-    for level in ('debug', 'info', 'warning', 'error'):
-        getattr(logger, level)(f'marker:{name}:{level}')
+from console import Console
+from diagnostics import LoggingSettings, configure_logging
+configure_logging(LoggingSettings(path=Path(sys.argv[1]), colour="always"))
+app = Console(None)
+async def exercise():
+    logging.getLogger("audio.player").info("initial info")
+    logging.getLogger("qobuz_proxy.playback.player").info("initial hidden")
+    await app.command("logs debug")
+    logging.getLogger("audio.player").debug("audio debug")
+    logging.getLogger("qobuz_proxy.playback.player").debug("qobuz still hidden")
+    await app.command("logs info")
+    await app.command("logs qobuz debug")
+    logging.getLogger("qobuz_proxy.playback.player").debug("qobuz debug")
+    await app.command("logs off")
+    logging.getLogger("audio.eq").warning("muted warning")
+    await app.command("logs on")
+    logging.getLogger("audio.eq").error("visible error")
+    print("TAIL START")
+    await app.command("logs tail 2")
+    await app.command("logs tail 0")
+asyncio.run(exercise())
 """
-        for mode in ("normal", "quiet"):
-            output = subprocess.check_output([sys.executable, "-c", code, mode], text=True)
-            for name in ("qobuz_proxy", "qobuz_proxy.playback.player", "loudness", "audio.player"):
-                for level in ("debug", "info", "warning", "error"):
-                    hidden = mode == "quiet" and name.startswith("qobuz_proxy") and level in ("debug", "info")
-                    self.assertEqual(f"marker:{name}:{level}" in output, not hidden)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "diagnostics.log"
+            output = subprocess.check_output([sys.executable, "-c", code, str(path)], text=True)
+            live, tail = output.split("TAIL START")
+            self.assertIn("initial info", live)
+            self.assertIn("audio debug", live)
+            self.assertIn("qobuz debug", live)
+            self.assertNotIn("initial hidden", live)
+            self.assertNotIn("qobuz still hidden", live)
+            self.assertNotIn("muted warning", live)
+            self.assertIn("\x1b[31mERROR\x1b[0m", live)
+            self.assertRegex(live, r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3}")
+            self.assertIn("muted warning", tail)
+            self.assertIn("visible error", tail)
+            self.assertIn("Use logs", tail)
+            stored = path.read_text()
+            self.assertIn("muted warning", stored)
+            self.assertIn("visible error", stored)
+            self.assertNotIn("audio debug", stored)
+            self.assertNotIn("qobuz debug", stored)
+            self.assertNotIn("\x1b", stored)
+
+    def test_safe_formatter_redacts_known_upstream_secrets(self):
+        from diagnostics import SafeFormatter
+        formatter = SafeFormatter()
+        for name, message, secret in (
+            ("qobuz_proxy.auth.api_client", "HTTP 403 — unrestricted body SECRET", "SECRET"),
+            ("qobuz_proxy.connect.ws_manager", "Server error 403: opaque payload SECRET", "SECRET"),
+            ("qobuz_proxy.speaker", "Protocol error: code=403, message=SECRET", "SECRET"),
+            ("audio.player", "URL https://example.com/audio?signature=SECRET", "SECRET"),
+            ("qobuz_proxy", "Authorization: Bearer SECRET", "SECRET"),
+            ("websockets.client", "TEXT SECRET", "SECRET"),
+        ):
+            with self.subTest(name=name):
+                record = logging.LogRecord(name, logging.DEBUG, "", 0, message, (), None)
+                self.assertNotIn(secret, formatter.format(record))
+                self.assertEqual(record.getMessage(), message)
+
+    def test_config_levels_are_independent(self):
+        from diagnostics import load_logging_settings, LogManager
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "logging.yaml"
+            path.write_text("console: {level: error, colour: never}\nfile: {level: info}\n"
+                            "loggers: {qobuz_proxy: debug, qobuz_proxy.auth: warning}\n")
+            settings = load_logging_settings(path)
+            manager = LogManager(settings)
+            self.assertEqual(manager.console_threshold("qobuz_proxy.playback"), logging.DEBUG)
+            self.assertEqual(manager.console_threshold("qobuz_proxy.auth"), logging.WARNING)
+            self.assertEqual(manager.console_threshold("audio.player"), logging.ERROR)
+            self.assertEqual(settings.file_level, "INFO")
+            path.write_text("console: {level: bad}\n")
+            with self.assertRaises(ValueError):
+                load_logging_settings(path)
 
     def test_launchers_forward_flags_and_preserve_device_shorthand(self):
         root = Path(__file__).resolve().parents[1]
@@ -49,8 +112,11 @@ for name in ('qobuz_proxy', 'qobuz_proxy.playback.player', 'loudness', 'audio.pl
                     self.assertIn(f"STATE={path / 'state/loudness'}", output)
                     self.assertEqual(output[output.index("--config") + 1], str(path / "config/alsa.yaml"))
                     self.assertFalse((path / ".probe").exists())
+                    self.assertEqual(output[output.index("--logging-config") + 1], str(path / "config/logging.yaml"))
+                    self.assertTrue((path / "config/logging.yaml").is_file())
                     if "--streamdeck" in args:
-                        self.assertEqual(output[output.index("--extra") + 1], "streamdeck")
+                        self.assertIn("--streamdeck", output)
+                        self.assertNotIn("--extra", output)
                         self.assertTrue((path / "config/streamdeck.yaml").is_file())
                         self.assertEqual(output[output.index("--streamdeck-config") + 1],
                                          str(path / "config/streamdeck.yaml"))
@@ -81,6 +147,7 @@ for name in ('qobuz_proxy', 'qobuz_proxy.playback.player', 'loudness', 'audio.pl
             config.mkdir()
             custom = config / "alsa.yaml"
             custom.write_text("existing UUID and settings")
+            (config / "logging.yaml").write_text("existing logging settings")
             legacy = path / ".probe"
             legacy.mkdir()
             (legacy / "alsa.yaml").write_text("legacy settings")
@@ -95,6 +162,7 @@ for name in ('qobuz_proxy', 'qobuz_proxy.playback.player', 'loudness', 'audio.pl
             self.assertEqual(custom.read_text(), "existing UUID and settings")
             self.assertEqual((legacy / "alsa.yaml").read_text(), "legacy settings")
             self.assertTrue((config / "dsp.yaml").exists())
+            self.assertEqual((config / "logging.yaml").read_text(), "existing logging settings")
 
     def test_error_log_is_shared_private_and_error_only(self):
         from diagnostics import install_error_log
@@ -110,7 +178,7 @@ for name in ('qobuz_proxy', 'qobuz_proxy.playback.player', 'loudness', 'audio.pl
                 handler.flush()
                 data = path.read_text()
                 self.assertIn("future.endpoint - ERROR - endpoint test marker", data)
-                self.assertIn("audio.eq - CRITICAL - clipping test marker", data)
+                self.assertIn("audio.eq - ERROR - clipping test marker", data)
                 self.assertNotIn("warning not persisted", data)
                 self.assertEqual(path.stat().st_mode & 0o777, 0o600)
                 self.assertEqual(handler.backupCount, 3)

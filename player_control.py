@@ -2,9 +2,13 @@
 
 import asyncio
 import importlib
+import logging
 from contextlib import asynccontextmanager
 
 from control_model import Action, CommandResult, MediaSource, PlayerState, QueueItem, SourceState, Status, Track, VolumeRouter
+
+
+log = logging.getLogger("loudness.control")
 
 
 class QobuzMediaSource:
@@ -130,7 +134,10 @@ class PlayerController:
             selected_volume_controller = self.volume.selected_name
             if selected_volume_controller != self._observed_volume_controller:
                 self._observed_volume_controller = selected_volume_controller
-                await self.sync_dsp_volume_adjustment()
+                log.debug("Volume controller changed to %s", selected_volume_controller)
+                result = await self.sync_dsp_volume_adjustment()
+                if not result.accepted:
+                    log.warning("DSP volume adjustment unavailable after controller change.")
             self._publish()
             await asyncio.sleep(interval)
 
@@ -228,7 +235,9 @@ class PlayerController:
             volume_result = await self.sync_dsp_volume_adjustment()
             self._publish()
             message = f"DSP: {dsp.active or 'off (bit-perfect bypass)'}"
+            log.info("%s", message)
             if not volume_result.accepted:
+                log.warning("DSP volume adjustment unavailable (%s)", self.volume.target)
                 message += f" · volume adjustment unavailable ({self.volume.target})"
             return CommandResult(True, message)
 

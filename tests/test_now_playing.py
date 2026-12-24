@@ -243,11 +243,11 @@ class MarqueeTest(unittest.TestCase):
 
     def test_changed_tiles_only_sent(self):
         from PIL import Image
-        from now_playing import NowPlayingRenderer
         output = DeckOutput()
         output.deck = Mock()
         output.to_native = lambda deck, tile: tile.tobytes()
-        output.renderer = NowPlayingRenderer((72, 72))
+        output.key_size = (72, 72)
+        output.set_mode("now_playing")
         cover = Image.new("RGB", (500, 500), "red")
         output.show("Title", cover, 0)
         self.assertEqual(output.deck.set_key_image.call_count, 15)

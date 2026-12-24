@@ -199,14 +199,14 @@ class DspTest(unittest.TestCase):
             raw = encode(clipped, 32, monitor)
             self.assertEqual(int.from_bytes(raw[:4], "little", signed=True), limit-1)
             self.assertEqual(int.from_bytes(raw[4:], "little", signed=True), -limit)
-            self.assertEqual(logger.return_value.error.call_count, 1)
-            args = logger.return_value.error.call_args.args
+            self.assertEqual(logger.return_value.warning.call_count, 1)
+            args = logger.return_value.warning.call_args.args
             self.assertEqual(args[1:4], ("test", 48000, 2))
             self.assertAlmostEqual(args[4], 6.0206, places=3)
             encode(clipped, 32, monitor)
-            self.assertEqual(logger.return_value.error.call_count, 1)
+            self.assertEqual(logger.return_value.warning.call_count, 1)
             monitor.flush()
-            self.assertEqual(logger.return_value.error.call_count, 2)
+            self.assertEqual(logger.return_value.warning.call_count, 2)
 
     def test_boosted_dsp_clipping_logged_on_shared_output(self):
         import numpy as np
@@ -218,7 +218,7 @@ class DspTest(unittest.TestCase):
         output.open(self.fmt)
         phase = np.arange(4800) * 2*np.pi*1000/48000
         samples = np.column_stack((np.sin(phase), np.zeros_like(phase))) * (2**30)
-        with self.assertLogs("audio.eq", level="ERROR") as captured:
+        with self.assertLogs("audio.eq", level="WARNING") as captured:
             output.write(encode(samples, 32))
             output.write(encode(samples, 32))
             output.close()

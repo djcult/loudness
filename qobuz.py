@@ -9,7 +9,6 @@ from pathlib import Path
 
 from qobuz_proxy import QobuzProxy, __version__, load_config, speaker as upstream_speaker
 from qobuz_proxy.backends import AudioBackend, BackendFactory, BackendTrackMetadata, PlaybackState
-from qobuz_proxy.cli import setup_logging
 from qobuz_proxy.playback.command_handler import (
     PlaybackCommandHandler, MSG_TYPE_SET_ACTIVE, MSG_TYPE_SET_STATE, _is_sentinel,
 )
@@ -18,7 +17,7 @@ from audio.decoder import UrlRejected
 from audio.pcm import AlsaPcm
 from audio.player import AudioPlayer, PlayableResource
 from control_model import Status, Track
-from diagnostics import default_error_log, install_error_log
+from diagnostics import configure_logging, load_logging_settings
 
 log = logging.getLogger("loudness")
 
@@ -60,7 +59,7 @@ class QobuzSource(AudioBackend):
             self._notify_next_track_started()
 
         self.player.queue_next(resource, transition)
-        log.info("Gapless: armed track %s (item %s)", metadata.track_id, queue_item_id)
+        log.debug("Gapless: armed track %s (item %s)", metadata.track_id, queue_item_id)
         return True
 
     async def clear_next_track(self):
@@ -165,7 +164,7 @@ class QobuzSource(AudioBackend):
             if duration > 0:
                 target = min(target, max(0, duration - 1000))
             if target != position_ms:
-                log.info("Qobuz seek bounded: track=%s requested=%dms target=%dms duration=%dms",
+                log.debug("Qobuz seek bounded: track=%s requested=%dms target=%dms duration=%dms",
                          self._track_id, position_ms, target, duration)
             await self._cancel()
             self.player.position_ms = target
@@ -243,14 +242,14 @@ def source_command_handler(sources):
             super().note_disconnected()
             if sources.active in ("radio", "switching"):
                 # Upstream also uses this reset on connection establishment.
-                log.info("Qobuz renderer ownership reset: source=%s generation=%s",
+                log.debug("Qobuz renderer ownership reset: source=%s generation=%s",
                          sources.active, self._generation)
 
         def dispatch_message(self, msg_type, message):
             if msg_type == MSG_TYPE_SET_ACTIVE and message.HasField("srvrRndrSetActive"):
                 task = super().dispatch_message(msg_type, message)
                 if sources.active in ("radio", "switching"):
-                    log.info("Qobuz renderer SET_ACTIVE: active=%s generation=%s source=%s",
+                    log.debug("Qobuz renderer SET_ACTIVE: active=%s generation=%s source=%s",
                              self._active, self._generation, sources.active)
                 return task
             if msg_type != MSG_TYPE_SET_STATE or not message.HasField("srvrRndrSetState"):
@@ -268,7 +267,7 @@ def source_command_handler(sources):
                 item = ("empty" if _is_sentinel(state.currentQueueItem) else "present"
                         ) if state.HasField("currentQueueItem") else "absent"
                 intent = {1: "STOPPED", 2: "PLAYING", 3: "PAUSED", None: "unspecified"}.get(playing, playing)
-                log.info("Qobuz renderer SET_STATE: intent=%s item=%s loaded=%s active=%s "
+                log.debug("Qobuz renderer SET_STATE: intent=%s item=%s loaded=%s active=%s "
                          "generation=%s source=%s epoch=%s",
                          intent, item, self.player.current_track is not None, active,
                          generation, mode, epoch)
@@ -281,22 +280,22 @@ def source_command_handler(sources):
             async def dispatch():
                 if sources.epoch != epoch:
                     if mode in ("radio", "switching") and playing == 2:
-                        log.info("Qobuz takeover ignored: source epoch changed.")
+                        log.debug("Qobuz takeover ignored: source epoch changed.")
                     return
                 if mode == "radio" and playing == 2:
                     if not active:
-                        log.info("Qobuz takeover ignored: Loudness renderer is inactive.")
+                        log.debug("Qobuz takeover ignored: Loudness renderer is inactive.")
                         return
                     if state.HasField("currentQueueItem") and _is_sentinel(state.currentQueueItem):
-                        log.info("Qobuz takeover ignored: empty queue item.")
+                        log.debug("Qobuz takeover ignored: empty queue item.")
                         return
                     if not state.HasField("currentQueueItem") and self.player.current_track is None:
-                        log.info("Qobuz takeover ignored: no current track.")
+                        log.debug("Qobuz takeover ignored: no current track.")
                         return
                     if not await sources.remote_play(epoch, (self, generation), valid):
                         return
                 elif mode == "switching" and playing == 2:
-                    log.info("Qobuz takeover ignored: local source handover in progress.")
+                    log.debug("Qobuz takeover ignored: local source handover in progress.")
                     return
                 await self.handle_message(msg_type, message, generation)
 
@@ -341,29 +340,15 @@ def loudness_factory(app: QobuzProxy, device: str | None = None, decoder="pyav",
         upstream_speaker.PlaybackCommandHandler = original_handler
 
 
-class QuietQobuzFilter(logging.Filter):
-    def filter(self, record):
-        upstream = record.name == "qobuz_proxy" or record.name.startswith("qobuz_proxy.")
-        return not upstream or record.levelno >= logging.WARNING
-
-
-def configure_logging(level, quiet_qobuz=False):
-    setup_logging(level)
-    if quiet_qobuz:
-        # Filter at the handler, so even explicitly configured child loggers
-        # cannot bypass the rule through propagation to the root logger.
-        for handler in logging.getLogger().handlers:
-            handler.addFilter(QuietQobuzFilter())
-
-
-def create_app(config_path: Path, device: str | None, decoder: str, quiet_qobuz=False):
+def create_app(config_path: Path, device: str | None, decoder: str, quiet_qobuz=False,
+               *, logging_config=None, log_level=None, qobuz_log_level=None):
     if decoder == "flac" and not shutil.which("flac"):
         raise SystemExit("Install the flac command first (sudo apt install flac).")
     if device is not None and not device.startswith("hw:"):
         raise SystemExit("Use an explicit ALSA hw: device, e.g. hw:Interface,0")
+    configure_logging(load_logging_settings(logging_config), log_level=log_level,
+                      qobuz_log_level=qobuz_log_level, quiet_qobuz=quiet_qobuz)
     config = playback_config(config_path)
-    configure_logging(config.logging.level, quiet_qobuz)
-    install_error_log(default_error_log())
     log.warning("ALSA %s at fixed full digital level. Set volume on the amplifier.",
                 device or config.speakers[0].audio_device)
     app = QobuzProxy(config)

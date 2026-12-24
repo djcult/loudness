@@ -1,11 +1,15 @@
 """Qobuz Connect controller protocol and queue mirror (no socket ownership)."""
 
 import asyncio
+import logging
 import re
 import uuid
 
 from qobuz_proxy.proto import common, payload
 from control_model import Action, CommandResult, Track
+
+
+log = logging.getLogger("loudness.controller")
 
 
 def clean(value):
@@ -75,7 +79,8 @@ class Controller:
                 if re.search(pattern, words):
                     hints.append(label)
             suffix = f" · categories: {', '.join(hints)}" if hints else ""
-            print(f"Qobuz protocol error: code={code}{suffix}")
+            log.log(logging.WARNING if self.joined.is_set() else logging.ERROR,
+                    "Qobuz protocol error: code=%s%s", code, suffix)
             if not self.joined.is_set():
                 raise ControllerJoinRejected("Qobuz rejected the controller join")
         elif kind in (81, 86):
@@ -92,20 +97,20 @@ class Controller:
                 self.session = session
                 rid = self.session.sessionId if self.session.HasField("sessionId") else -1
                 self.joined.set()
-                print("Joined Qobuz Connect.")
+                log.info("Joined Qobuz Connect.")
             else:
                 change = msg.srvrCtrlActiveRendererChanged
                 rid = change.rendererId if change.HasField("rendererId") else -1
             self.active = rid if 0 <= rid < 2**31 else None
             self.current = self.playing = None
-            print("Active renderer ID:", self.active)
+            log.info("Active renderer ID: %s", self.active)
             await self.refresh()
         elif kind == 83:
             add = msg.srvrCtrlAddRenderer
-            print("Renderer", add.rendererId, clean(add.renderer.friendlyName))
+            log.debug("Renderer %s %s", add.rendererId, clean(add.renderer.friendlyName))
         elif kind == 85 and msg.srvrCtrlRemoveRenderer.rendererId == self.active:
             self.active = self.current = self.playing = None
-            print("Active renderer left.")
+            log.info("Active renderer left.")
         elif kind == 82:
             report = msg.srvrCtrlRendererStateUpdated
             if report.rendererId == self.active and report.HasField("state"):
@@ -113,7 +118,7 @@ class Controller:
                 # Tag 5 is an item ID on current servers despite the old name.
                 item = state.currentQueueIndex if state.HasField("currentQueueIndex") else None
                 if (item, state.playingState) != (self.current, self.playing):
-                    print(common.PlayingState.Name(state.playingState), "item", item)
+                    log.debug("%s item %s", common.PlayingState.Name(state.playingState), item)
                 self.current, self.playing = item, state.playingState
         elif kind == 90:
             q = msg.srvrCtrlQueueState
@@ -122,27 +127,27 @@ class Controller:
                 return
             self.version = None
             if not q.HasField("queueVersion"):
-                print("Missing queue version. Try refresh.")
+                log.warning("Missing queue version. Try refresh.")
                 return
             rows = [(t.queueItemId & 0xffffffff, t.trackId) for t in q.tracks]
             if q.shuffleMode:
                 order = list(q.shuffledTrackIndexes)
                 if sorted(order) != list(range(len(rows))):
-                    print("Incomplete shuffle order. Try refresh.")
+                    log.warning("Incomplete shuffle order. Try refresh.")
                     return
                 rows = [rows[i] for i in order]
             self.rows, self.version = rows, q.queueVersion
             # Keep the mirror current without dumping every track on each update.
-            print(f"Queue {self.version.major}.{self.version.minor} · {len(rows)} tracks"
+            log.debug(f"Queue {self.version.major}.{self.version.minor} · {len(rows)} tracks"
                   f" · shuffle {'on' if q.shuffleMode else 'off'}"
                   f" · autoplay extras {len(q.autoplayTracks)}")
         elif kind == 88:
             self.version = None
-            print("Queue request rejected. Use refresh.")
+            log.warning("Queue request rejected. Use refresh.")
         elif kind in (89, 91, 92, 93, 94, 95, 96, 102, 103, 104, 105):
             if kind == 105 and self.version == msg.srvrCtrlQueueVersionChanged.queueVersion:
                 return
-            print("Queue changed, requesting snapshot.", kind)
+            log.debug("Queue changed, requesting snapshot. %s", kind)
             self.current = None
             await self.refresh()
     async def command(self, line, api):

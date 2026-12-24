@@ -1,0 +1,18 @@
+# Independent console and persistent diagnostic thresholds.
+console:
+  level: INFO
+  colour: auto  # auto (terminal only), always, never
+
+file:
+  level: WARNING
+  # path: ~/.local/state/loudness/diagnostics.log
+  # If omitted, follows XDG_STATE_HOME (or ~/.local/state).
+  max_size_mb: 1
+  backup_count: 3
+
+# Console-only overrides; the file always uses its own threshold.
+loggers:
+  qobuz_proxy: WARNING
+  aiohttp: WARNING
+  libav: WARNING
+  websockets: WARNING

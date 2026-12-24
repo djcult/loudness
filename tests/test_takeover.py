@@ -80,7 +80,7 @@ class TakeoverTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_reconnect_diagnostics_distinguish_renderer_activation_and_play(self):
         await self.manager.select_radio("a")
-        with self.assertLogs("loudness", level="INFO") as captured:
+        with self.assertLogs("loudness", level="DEBUG") as captured:
             self.handler.note_disconnected()
             activate = payload.QConnectMessage(messageType=43)
             activate.srvrRndrSetActive.active = True

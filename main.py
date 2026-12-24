@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import logging
 from pathlib import Path
 import sys
 from dual_role import ControllerService, install_dual_role
@@ -12,6 +13,9 @@ from sources import SourceManager, load_stations
 from player_control import PlayerController, QobuzMediaSource
 from console import Console, read_commands
 from infrared import IrAmplifierController, load_infrared_settings
+from diagnostics import active_logging
+
+log = logging.getLogger("loudness.main")
 
 async def orchestrate(app, player, interactive=True, sources=None, streamdeck=False, streamdeck_config=None):
     renderer = asyncio.create_task(app.run())
@@ -26,7 +30,8 @@ async def orchestrate(app, player, interactive=True, sources=None, streamdeck=Fa
         try:
             await endpoint.command(line)
         except Exception as exc:
-            print(f"Source command failed ({type(exc).__name__}).")
+            log.error("Source command failed (%s).", type(exc).__name__)
+            print("Command failed. Type logs tail for diagnostics.")
 
     console = asyncio.create_task(read_commands(command)) if interactive else None
     try:
@@ -37,7 +42,7 @@ async def orchestrate(app, player, interactive=True, sources=None, streamdeck=Fa
                     if console.result():
                         app._shutdown_event.set()
                 except Exception as exc:
-                    print(f"Console unavailable ({type(exc).__name__}). Playback remains available.")
+                    log.warning("Console unavailable (%s). Playback remains available.", type(exc).__name__)
         await renderer
     finally:
         observer.cancel()
@@ -57,7 +62,9 @@ async def orchestrate(app, player, interactive=True, sources=None, streamdeck=Fa
 
 
 async def run(args):
-    app = create_app(args.config, args.device, args.decoder, args.quiet_qobuz)
+    app = create_app(args.config, args.device, args.decoder, args.quiet_qobuz,
+                     logging_config=args.logging_config, log_level=args.log_level,
+                     qobuz_log_level=args.qobuz_log_level)
     service = ControllerService(app)
     async def stop_qobuz():
         for speaker in list(app._speakers):
@@ -89,7 +96,7 @@ async def run(args):
             display_mode = settings.display_mode
             volume_target = settings.volume_target
         except Exception as exc:
-            print(f"Spectrum unavailable ({type(exc).__name__}); playback continues.")
+            log.warning("Spectrum unavailable (%s); playback continues.", type(exc).__name__)
     pcm = DspOutput(output, dsp)
     def renderer_session():
         for speaker in app._speakers:
@@ -111,9 +118,10 @@ async def run(args):
     player.display_mode = display_mode
     volume_result = await player.sync_dsp_volume_adjustment()
     if not volume_result.accepted and dsp.active_volume_adjustment_steps:
-        print(f"DSP volume adjustment unavailable ({volume_target}).")
-    print("Sources: qobuz, radio <preset>, radio (list presets), source (current source), state.")
-    await Console(player).command("dsp")
+        log.warning("DSP volume adjustment unavailable (%s).", volume_target)
+    log.info("DSP: %s", dsp.active or "off (bit-perfect bypass)")
+    if sys.stdin.isatty():
+        print("Sources: qobuz, radio <preset>, radio, source, state. Type logs for logging status.")
     with loudness_factory(app, args.device, args.decoder, sources), install_dual_role():
         await orchestrate(app, player, interactive=sys.stdin.isatty(), sources=sources,
                           streamdeck=args.streamdeck, streamdeck_config=args.streamdeck_config)
@@ -130,5 +138,16 @@ if __name__ == "__main__":
     parser.add_argument("--decoder", choices=("pyav", "flac"), default="pyav")
     parser.add_argument("--streamdeck", action="store_true", help="Enable the 15-key Stream Deck display and hidden controls")
     parser.add_argument("--streamdeck-config", type=Path, help="Stream Deck settings YAML")
-    parser.add_argument("--quiet-qobuz", action="store_true", help="Hide qobuz-proxy debug and info logs")
-    asyncio.run(run(parser.parse_args()))
+    parser.add_argument("--logging-config", type=Path, help="Logging settings YAML")
+    parser.add_argument("--log-level", type=str.upper, choices=("DEBUG", "INFO", "WARNING", "ERROR"),
+                        help="Override the general console logging level")
+    parser.add_argument("--qobuz-log-level", type=str.upper, choices=("DEBUG", "INFO", "WARNING", "ERROR"),
+                        help="Override Qobuz proxy console logging level")
+    parser.add_argument("--quiet-qobuz", action="store_true", help="Deprecated alias for --qobuz-log-level WARNING")
+    try:
+        asyncio.run(run(parser.parse_args()))
+    except Exception:
+        if active_logging() is None:
+            raise  # Invalid logging configuration: retain the direct startup traceback.
+        log.exception("Loudness stopped unexpectedly.")
+        sys.exit(1)

@@ -80,18 +80,21 @@ class ControllerTest(unittest.IsolatedAsyncioTestCase):
         error = message(1)
         error.error.code = "INVALID_REQUEST"
         error.error.message = "Missing deviceInfo for token TEST-SECRET"
-        with self.assertRaises(ControllerJoinRejected):
-            await self.c.handle(error)
-        self.assertIn("code=INVALID_REQUEST", self.output.getvalue())
-        self.assertIn("device info", self.output.getvalue())
-        self.assertIn("missing/required", self.output.getvalue())
-        self.assertNotIn("TEST-SECRET", self.output.getvalue())
+        with self.assertLogs("loudness.controller", "ERROR") as captured:
+            with self.assertRaises(ControllerJoinRejected):
+                await self.c.handle(error)
+        output = "\n".join(captured.output)
+        self.assertIn("code=INVALID_REQUEST", output)
+        self.assertIn("device info", output)
+        self.assertIn("missing/required", output)
+        self.assertNotIn("TEST-SECRET", output)
         self.assertFalse(self.c.joined.is_set())
 
     async def test_queue_snapshot_does_not_dump_tracks(self):
-        await self.c.handle(snapshot())
-        self.assertIn("Queue 4.2", self.output.getvalue())
-        self.assertNotIn("track 100", self.output.getvalue())
+        with self.assertLogs("loudness.controller", "DEBUG") as captured:
+            await self.c.handle(snapshot())
+        self.assertIn("Queue 4.2", captured.output[0])
+        self.assertNotIn("track 100", captured.output[0])
         await self.c.command("queue", None)
         self.assertIn("track 100", self.output.getvalue())
 

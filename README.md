@@ -167,11 +167,12 @@ git pull --ff-only
 sh mvp.sh
 ```
 
-For a quieter console, use `sh mvp.sh --quiet-qobuz`. This hides upstream
-qobuz-proxy debug and informational logs while preserving its warnings and
-errors and Loudness's own logs and console messages. Combine it with a device
-override using `sh mvp.sh hw:USB,0 --quiet-qobuz` or
-`sh mvp.sh --quiet-qobuz --device hw:USB,0`. Without the flag, the configured log level is unchanged.
+By default, the console shows INFO and above, with Qobuz proxy chatter
+restricted to WARNING and above. Use `sh mvp.sh --log-level DEBUG` to
+diagnose Loudness, or `sh mvp.sh --qobuz-log-level DEBUG` for upstream
+Qobuz diagnostics. The old `--quiet-qobuz` flag remains a deprecated
+alias for `--qobuz-log-level WARNING`. The ALSA device shorthand still
+works (e.g. `sh mvp.sh hw:USB,0 --log-level DEBUG`).
 
 Stop other players or controllers that would compete for ALSA or the same
 speaker identity first. If a production `qobuz-proxy.service` is running,
@@ -198,7 +199,7 @@ the USB device. Install the HID and font prerequisites on Raspberry Pi OS:
 
 ```sh
 sudo apt install libhidapi-libusb0 fonts-dejavu-core fonts-noto-cjk
-sh mvp.sh --quiet-qobuz --streamdeck
+sh mvp.sh --streamdeck
 ```
 
 It reads the common PlayerController state subscription. Album artwork is
@@ -307,6 +308,7 @@ Restart the MVP to reload edited YAML.
 | `config/streamdeck.yaml` ([example](config.example/streamdeck.yaml)) | Display, spectrum and volume routing settings |
 | `config/dsp.yaml` ([example](config.example/dsp.yaml)) | DSP profiles, volume step offsets and enabled-by-default flag |
 | `config/infrared.yaml` ([example](config.example/infrared.yaml)) | Optional IR-Droid transmitter device and RC-5 volume codes |
+| `config/logging.yaml` ([example](config.example/logging.yaml)) | Console and diagnostic file log levels, colours, rotation and component overrides |
 | `~/.local/state/loudness/credentials.json` | Cached sign-in managed by qobuz-proxy (uses `$XDG_STATE_HOME/loudness` if set) |
 
 New installations default the shared device name to `LOUDNESS`. Edit the
@@ -470,9 +472,9 @@ an intentional PLAYING command from a restored PLAYING snapshot, so a reconnect
 that restores active playback on Loudness may also reclaim the source.
 
 When radio is selected, Loudness logs renderer ownership resets, activation,
-incoming SET_STATE intent and takeover rejections at INFO, even with
-`--quiet-qobuz`. If takeover fails, use `source` and `session-check` and
-capture those logs around the attempted Play. A joined controller/queue alone
+incoming SET_STATE intent and takeover rejections at DEBUG. If takeover
+fails, type `logs debug` and optionally `logs qobuz debug` before attempting
+Play, then use `source` and `session-check` to capture the surrounding state. A joined controller/queue alone
 does not establish that the renderer received a Play command.
 
 ### DSP profiles
@@ -519,7 +521,7 @@ The 32-bit output retains sub-16-bit precision from the preamp and EQ rather
 than quantizing back to the original source depth. No dither is applied.
 Use sufficient negative preamp to limit clipping. Peak transients may still
 clip. The shared DSP stage detects sample clipping immediately before integer
-saturation and records an ERROR with profile, rate, clipped sample count and
+saturation and records a WARNING with profile, rate, clipped sample count and
 pre-clamp peak in dBFS. The first event is immediate; repeated overflows are
 aggregated at five-second intervals and pending counts are flushed on DSP
 profile changes or PCM close. This is sample-peak monitoring, not intersample
@@ -536,19 +538,56 @@ it, `dsp off` to bypass and `dsp` to show status. Runtime changes do not rewrite
 configuration; `profile` selects the default profile at startup and
 `enabled: true` activates it immediately.
 
-### Error log
+### Logging and diagnostics
 
-Every component can publish via Python's standard `logging.getLogger(__name__).error(...)`.
-ERROR and CRITICAL events reaching the root logger are printed as usual and
-persisted to `${XDG_STATE_HOME:-$HOME/.local/state}/loudness/errors.log`.
-The file rotates at 1 MiB with three backups and private permissions. Keep
-it private as third-party error messages can contain diagnostic details.
+Loudness and the Qobuz proxy dependency use Python's standard logging,
+with one output policy. No upstream logging monkey patches are needed.
+Each line includes a local timestamp (milliseconds), logger name and level.
+
+| Level | Meaning |
+| --- | --- |
+| DEBUG | Protocol and ownership events, queue changes, gapless preparation and other investigation details |
+| INFO | Startup, source/track changes, PCM format, connections and normal operation |
+| WARNING | Recoverable problems, buffer starvation, ALSA underruns, DSP clipping, unavailable optional hardware |
+| ERROR | Failed playback, unrecoverable operations and startup errors |
+
+The console normally shows INFO and above; the diagnostic file independently
+retains WARNING and above. ANSI colours distinguish DEBUG (grey), INFO (cyan),
+WARNING (yellow) and ERROR (red) on terminals. Non-terminal output is plain by
+default. In an interactive session, type:
+
+| Command | Effect |
+| --- | --- |
+| `logs` | Show current console, Qobuz and file thresholds |
+| `logs debug` / `logs info` / `logs warning` / `logs error` | Set general live console verbosity |
+| `logs qobuz debug` | Enable Qobuz proxy debug messages independently |
+| `logs qobuz warning` | Restore quiet Qobuz output |
+| `logs off` / `logs on` | Mute or restore live logging; command replies and file logging continue |
+| `logs tail` / `logs tail 100` | Display the last 30 or 100 lines of the current diagnostic file |
+
+Changes made via console commands last until restart. Change
+[`config/logging.yaml`](config.example/logging.yaml) for persistent defaults.
+The launcher creates this file only if missing, without overwriting your existing
+settings. `console.colour` accepts `auto`, `always`, or `never`; auto respects
+`NO_COLOR` and dumb terminals. The `loggers` mapping overrides the general
+console threshold for dotted logger namespaces; the most specific wins.
+For example, Qobuz proxy, aiohttp, PyAV's `libav` logger and websockets
+default to WARNING. The file threshold is independent of console overrides.
+CRITICAL records are displayed as ERROR. Native library output written directly
+to stderr rather than through Python logging is not intercepted.
+
+The default file is
+`${XDG_STATE_HOME:-$HOME/.local/state}/loudness/diagnostics.log`,
+rotated at 1 MiB with three backups and private permissions. Existing
+`errors.log` files are left intact. Known sensitive URL, credential and
+upstream response patterns are redacted; raw WebSocket wire diagnostics
+are omitted. Keep logs private, since arbitrary third-party messages
+may still contain sensitive details.
 
 ```sh
-tail -F "${XDG_STATE_HOME:-$HOME/.local/state}/loudness/errors.log"
-grep 'DSP clipping' "${XDG_STATE_HOME:-$HOME/.local/state}/loudness/errors.log"
+tail -F "${XDG_STATE_HOME:-$HOME/.local/state}/loudness/diagnostics.log"
+grep 'DSP clipping' "${XDG_STATE_HOME:-$HOME/.local/state}/loudness/diagnostics.log"
 ```
-
 
 ### Gapless playback
 
