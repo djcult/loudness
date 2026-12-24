@@ -22,6 +22,10 @@ dsp="$PWD/config/dsp.yaml"
 if [ ! -e "$dsp" ]; then
     cp config.example/dsp.yaml "$dsp"
 fi
+infrared="$PWD/config/infrared.yaml"
+if [ ! -e "$infrared" ]; then
+    cp config.example/infrared.yaml "$infrared"
+fi
 # Preserve the existing positional hw: device shorthand, then forward flags.
 case "${1-}" in
     hw:*) device=$1; shift; set -- --device "$device" "$@" ;;
@@ -32,7 +36,7 @@ for arg in "$@"; do
         if [ ! -e "$streamdeck" ]; then
             cp config.example/streamdeck.yaml "$streamdeck"
         fi
-        exec uv run python main.py --config "$config" --radio "$radio" --dsp "$dsp" --streamdeck-config "$streamdeck" --decoder "${LOUDNESS_DECODER:-pyav}" "$@"
+        exec uv run python main.py --config "$config" --radio "$radio" --dsp "$dsp" --infrared-config "$infrared" --streamdeck-config "$streamdeck" --decoder "${LOUDNESS_DECODER:-pyav}" "$@"
     fi
 done
-exec uv run python main.py --config "$config" --radio "$radio" --dsp "$dsp" --decoder "${LOUDNESS_DECODER:-pyav}" "$@"
+exec uv run python main.py --config "$config" --radio "$radio" --dsp "$dsp" --infrared-config "$infrared" --decoder "${LOUDNESS_DECODER:-pyav}" "$@"
