@@ -178,6 +178,20 @@ class DeckOutput:
             self.spectrum_renderer = ArtworkSpectrumRenderer(self.key_size, settings.spectrum_shading_percent)
         self.previous_tiles = [None] * 15
 
+    def show_startup(self):
+        from PIL import Image, ImageOps
+        from now_playing import canvas_size, slice_tiles
+        if not hasattr(self, "_startup_tiles"):
+            size = canvas_size(self.key_size)
+            try:
+                with Image.open(Path(__file__).resolve().parent / "assets" / "loudness.png") as image:
+                    canvas = ImageOps.pad(image.convert("RGB"), size, method=Image.Resampling.NEAREST, color="black")
+            except OSError:
+                canvas = Image.new("RGB", size, "black")
+                log.warning("Startup logo missing: assets/loudness.png")
+            self._startup_tiles = slice_tiles(canvas, self.key_size)
+        self._send_tiles(self._startup_tiles)
+
     def show(self, title, artwork, elapsed):
         if self.mode == "now_playing":
             tiles = self.renderer.render(title, artwork, elapsed)
@@ -187,6 +201,9 @@ class DeckOutput:
             if self.mode == "spectrum_title":
                 tiles = self.renderer.overlay_title(name, list(self.spectrum_renderer.tiles), elapsed)
 
+        self._send_tiles(tiles)
+
+    def _send_tiles(self, tiles):
         if tiles is None:
             return
         for i, tile in enumerate(tiles):
@@ -224,6 +241,9 @@ async def run_streamdeck(player, output=None, config_path=None):
         mode = settings.display_mode
         fps = settings.scroll_fps if mode == "now_playing" else settings.spectrum_fps
         await native_call(output.open)
+        startup = hasattr(output, "show_startup")
+        if startup:
+            await native_call(output.show_startup)
         log.info("Stream Deck now playing display ready (display only, target %.1f FPS)",
                  fps)
         timeout = aiohttp.ClientTimeout(total=8)
@@ -266,6 +286,10 @@ async def run_streamdeck(player, output=None, config_path=None):
                     mode = requested
                     started = loop.time()
                 fps = settings.scroll_fps if mode == "now_playing" else settings.spectrum_fps
+                if startup and identity is None:
+                    await asyncio.sleep(frame_delay(frame_started, loop.time(), fps))
+                    continue
+                startup = False
                 if mode != "now_playing":
                     tap = getattr(player, "spectrum", None)
                     levels = tap.levels() if tap else (0,) * 5
