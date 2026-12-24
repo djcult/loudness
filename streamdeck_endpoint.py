@@ -194,7 +194,7 @@ class DeckOutput:
         from PIL import Image, ImageDraw
         result = list(tiles)
         for key in self.pressed_controls:
-            if key not in (0, 1, 2, 3, 4) or (key in (3, 4) and not self.volume_available):
+            if key not in (0, 1, 2, 3, 4, 14) or (key in (3, 4) and not self.volume_available):
                 continue
             tile = result[key].convert("RGBA")
             icon = Image.new("RGBA", tile.size, (0, 0, 0, 0))
@@ -216,6 +216,13 @@ class DeckOutput:
                 draw.polygon([(cx - 19, cy - 16), (cx - 19, cy + 12), (cx + 2, cy - 2)], fill=shadow)
                 draw.polygon([(cx - 22, cy - 18), (cx - 22, cy + 10), (cx - 1, cy - 4)], fill=white)
                 line([(cx + 11, cy - 15), (cx + 11, cy + 15)], 5)
+            elif key == 14:
+                # Display mode cycle: two curved arrows.
+                for start, end in ((35, 190), (215, 370)):
+                    draw.arc((cx - 15, cy - 15, cx + 15, cy + 15), start, end, fill=shadow, width=7)
+                    draw.arc((cx - 15, cy - 15, cx + 15, cy + 15), start, end, fill=white, width=4)
+                draw.polygon([(cx - 15, cy - 9), (cx - 22, cy + 1), (cx - 7, cy - 1)], fill=white)
+                draw.polygon([(cx + 15, cy + 9), (cx + 22, cy - 1), (cx + 7, cy + 1)], fill=white)
             else:
                 draw.polygon([(cx - 17, cy - 7), (cx - 8, cy - 7), (cx + 2, cy - 16),
                               (cx + 2, cy + 16), (cx - 8, cy + 7), (cx - 17, cy + 7)], fill=white)
@@ -330,7 +337,7 @@ async def run_streamdeck(player, output=None, config_path=None):
                 pressed.discard(key)
                 if was_pressed:
                     released[key] = loop.time()
-            if down and not was_pressed and key in (0, 1, 2, 3, 4):
+            if down and not was_pressed and key in (0, 1, 2, 3, 4, 14):
                 async def command(pause=pause_action):
                     try:
                         if key == 0:
@@ -339,6 +346,8 @@ async def run_streamdeck(player, output=None, config_path=None):
                             await player.previous()
                         elif key == 2:
                             await player.next()
+                        elif key == 14:
+                            player.display_mode = next_display_mode(getattr(player, "display_mode", None) or settings.display_mode)
                         elif key in (3, 4) and getattr(player, "volume_available", False):
                             await player.change_volume(-1 if key == 3 else 1)
                     except Exception as exc:
