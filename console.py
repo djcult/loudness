@@ -22,6 +22,19 @@ class Console:
         self.player = player
 
     async def command(self, line):
+        if line == "display" or line.startswith("display "):
+            from streamdeck_endpoint import DISPLAY_MODES, next_display_mode
+            current = getattr(self.player, "display_mode", None)
+            if current is None:
+                print("Stream Deck display unavailable.")
+                return
+            mode = next_display_mode(current) if line in ("display", "display toggle") else line.split(maxsplit=1)[1]
+            if mode not in DISPLAY_MODES:
+                print("Use display [toggle|now_playing|spectrum_title|spectrum].")
+                return
+            self.player.display_mode = mode
+            print(f"Display: {mode}")
+            return
         state = self.player.get_state()
         if line == "source":
             print("Source:", state.active.source, state.active.current_item_id or "")
@@ -70,7 +83,7 @@ class Console:
             try:
                 action = Action(line)
             except ValueError:
-                print("Commands: state, source, qobuz, radio, queue, play, pause, next, prev, seek <ms>, dsp, dsp <profile|off>, titles, refresh, session-check, quit.")
+                print("Commands: state, source, qobuz, radio, queue, play, pause, next, prev, seek <ms>, dsp, dsp <profile|off>, titles, refresh, session-check, display [mode], quit.")
                 return
             result = await self.player.execute(action)
         if result.message:

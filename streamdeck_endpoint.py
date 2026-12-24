@@ -16,6 +16,11 @@ log = logging.getLogger("loudness.streamdeck")
 MAX_ARTWORK_BYTES = 4_000_000
 MAX_ARTWORK_PIXELS = 16_000_000
 DEFAULT_FPS = 24
+DISPLAY_MODES = ("now_playing", "spectrum_title", "spectrum")
+
+
+def next_display_mode(mode):
+    return DISPLAY_MODES[(DISPLAY_MODES.index(mode) + 1) % len(DISPLAY_MODES)]
 
 
 @dataclass(frozen=True)
@@ -64,8 +69,8 @@ def load_streamdeck_settings(path=None):
         raise ValueError("track_text_outline_width must be an integer between 0 and 8")
 
     mode = data.get("display_mode", defaults.display_mode)
-    if mode not in ("now_playing", "spectrum"):
-        raise ValueError("display_mode must be now_playing or spectrum")
+    if mode not in DISPLAY_MODES:
+        raise ValueError("display_mode must be now_playing, spectrum_title or spectrum")
     return StreamDeckSettings(
         number("scroll_start_hold_seconds", defaults.scroll_start_hold_seconds, 0, 60),
         number("scroll_end_hold_seconds", defaults.scroll_end_hold_seconds, 0, 60),
@@ -150,8 +155,17 @@ class DeckOutput:
         deck.open()
         self.deck = deck
         self.to_native = PILHelper.to_native_format
+        self.key_size = deck.key_image_format()["size"]
+        self.set_mode(settings.display_mode)
+        deck.reset()
+        deck.set_brightness(50)
+
+    def set_mode(self, mode):
+        from now_playing import NowPlayingRenderer
+        settings = self.settings
+        self.mode = mode
         self.renderer = NowPlayingRenderer(
-            deck.key_image_format()["size"],
+            self.key_size,
             start_hold=settings.scroll_start_hold_seconds,
             end_hold=settings.scroll_end_hold_seconds,
             speed=settings.scroll_speed_px_per_second,
@@ -159,14 +173,20 @@ class DeckOutput:
             outline_colour=settings.track_text_outline_colour,
             outline_width=settings.track_text_outline_width,
             background_shading_percent=settings.background_shading_percent)
-        if settings.display_mode == "spectrum":
+        if mode != "now_playing":
             from artwork_spectrum import ArtworkSpectrumRenderer
-            self.renderer = ArtworkSpectrumRenderer(deck.key_image_format()["size"], settings.spectrum_shading_percent)
-        deck.reset()
-        deck.set_brightness(50)
+            self.spectrum_renderer = ArtworkSpectrumRenderer(self.key_size, settings.spectrum_shading_percent)
+        self.previous_tiles = [None] * 15
 
     def show(self, title, artwork, elapsed):
-        tiles = self.renderer.render(title, artwork, elapsed)
+        if self.mode == "now_playing":
+            tiles = self.renderer.render(title, artwork, elapsed)
+        else:
+            levels, name = title
+            tiles = self.spectrum_renderer.render(levels, artwork, elapsed)
+            if self.mode == "spectrum_title":
+                tiles = self.renderer.overlay_title(name, list(self.spectrum_renderer.tiles), elapsed)
+
         if tiles is None:
             return
         for i, tile in enumerate(tiles):
@@ -201,7 +221,8 @@ async def run_streamdeck(player, output=None, config_path=None):
     try:
         settings = load_streamdeck_settings(config_path)
         output = output if output is not None else DeckOutput(settings)
-        fps = settings.spectrum_fps if settings.display_mode == "spectrum" else settings.scroll_fps
+        mode = settings.display_mode
+        fps = settings.scroll_fps if mode == "now_playing" else settings.spectrum_fps
         await native_call(output.open)
         log.info("Stream Deck now playing display ready (display only, target %.1f FPS)",
                  fps)
@@ -239,10 +260,16 @@ async def run_streamdeck(player, output=None, config_path=None):
                         cache[art_url] = artwork
                         if len(cache) > 4:
                             cache.popitem(last=False)
-                if settings.display_mode == "spectrum":
+                requested = getattr(player, "display_mode", None) or settings.display_mode
+                if requested != mode:
+                    await native_call(output.set_mode, requested)
+                    mode = requested
+                    started = loop.time()
+                fps = settings.scroll_fps if mode == "now_playing" else settings.spectrum_fps
+                if mode != "now_playing":
                     tap = getattr(player, "spectrum", None)
                     levels = tap.levels() if tap else (0,) * 5
-                    await native_call(output.show, levels, artwork, 0)
+                    await native_call(output.show, (levels, title), artwork, loop.time() - started)
                 else:
                     await native_call(output.show, title, artwork, loop.time() - started)
                 await asyncio.sleep(frame_delay(frame_started, loop.time(), fps))

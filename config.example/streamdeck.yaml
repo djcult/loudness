@@ -14,7 +14,7 @@ track_text_outline_width: 2
 # Upper two rows: percentage of artwork brightness removed (0–100).
 background_shading_percent: 65
 
-# Experimental artwork spectrum (opt in).
+# Initial display: now_playing, spectrum_title or spectrum.
 display_mode: now_playing
 spectrum_fps: 40
 spectrum_shading_percent: 80

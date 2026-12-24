@@ -105,6 +105,35 @@ class NowPlayingRenderer:
         ImageDraw.Draw(mask).text((-bbox[0], -bbox[1]), title, fill=255, font=font)
         return mask
 
+    def overlay_title(self, title, tiles, elapsed):
+        """Draw the same marquee over the current animated bottom row."""
+        title = " ".join(title.upper().split())[:1024]
+        if title != self._title:
+            self._title = title
+            self._text = self._title_mask(title)
+            self._outline = (self._text.filter(ImageFilter.MaxFilter(2 * self.outline_width + 1))
+                             if self._text is not None and self.outline_width else None)
+        mask = self._text
+        if mask is None:
+            return tiles
+        w, h = self.key_size
+        strip = Image.new("RGB", (self.width, h))
+        for col in range(COLUMNS):
+            strip.paste(tiles[-COLUMNS + col], (col * (w + self.gap), 0))
+        overflow = max(0, mask.width - (self.width - 2 * self.padding))
+        offset = marquee_offset(overflow, elapsed, speed=self.speed,
+                                start_hold=self.start_hold, end_hold=self.end_hold)
+        x = self.padding - offset if overflow else (self.width - mask.width) // 2
+        y = (h - mask.height) // 2
+        bounds = (x, y, x + mask.width, y + mask.height)
+        if self._outline is not None:
+            strip.paste(self.outline_colour, bounds, self._outline)
+        strip.paste(self.text_colour, bounds, mask)
+        for col in range(COLUMNS):
+            left = col * (w + self.gap)
+            tiles[-COLUMNS + col] = strip.crop((left, 0, left + w, h))
+        return tiles
+
     def render(self, title, artwork, elapsed):
         """Return new tiles or None if the visible frame is unchanged."""
         title = " ".join(title.upper().split())[:1024]

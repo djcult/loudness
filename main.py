@@ -76,14 +76,15 @@ async def run(args):
     dsp = load_dsp(args.dsp)
     output = AlsaPcm(args.device or app._config.speakers[0].audio_device)
     spectrum = None
+    display_mode = None
     if args.streamdeck:
         from streamdeck_endpoint import load_streamdeck_settings
         try:
             settings = load_streamdeck_settings(args.streamdeck_config)
-            if settings.display_mode == "spectrum":
-                from artwork_spectrum import SpectrumTap
-                spectrum = SpectrumTap(output, settings)
-                output = spectrum
+            from artwork_spectrum import SpectrumTap
+            spectrum = SpectrumTap(output, settings)
+            output = spectrum
+            display_mode = settings.display_mode
         except Exception as exc:
             print(f"Spectrum unavailable ({type(exc).__name__}); playback continues.")
     pcm = DspOutput(output, dsp)
@@ -101,6 +102,7 @@ async def run(args):
 
     player = PlayerController(sources, QobuzMediaSource(sources, service, backend))
     player.spectrum = spectrum
+    player.display_mode = display_mode
     print("Sources: qobuz, radio <preset>, radio (list presets), source (current source), state.")
     await Console(player).command("dsp")
     with loudness_factory(app, args.device, args.decoder, sources), install_dual_role():
