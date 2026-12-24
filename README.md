@@ -145,11 +145,11 @@ diagnostic option. PyAV is the default, and radio always uses PyAV.
 | Deployment | Main branch and MVP launcher. Service configuration, packaging, long-running resilience and observability remain. |
 
 The internal control boundary allows hardware and UI endpoints to work
-consistently across sources. Next, add non-blocking PCM observation for spectrum
-analysis and decide how external endpoints connect to the facade.
-Separate the Audiolab's external volume control from the digital audio path.
-The IR receiver and transmitter can share hardware while fulfilling different
-input and output roles.
+consistently across sources. A future IR receiver is an input controller; an
+IR transmitter is an optional amplifier volume backend. They can share hardware
+while remaining separate interfaces. The volume router chooses an available
+Qobuz or amplifier backend according to the configured target. Volume routing
+does not depend on the active playback source.
 
 ## Run the MVP
 
@@ -207,8 +207,12 @@ track title with a thin black outline on the same virtual canvas (30-pixel
 physical key gaps are omitted from both artwork and text). Japanese/CJK track
 titles use Noto Sans CJK JP Bold when installed; Latin titles retain DejaVu
 Sans Bold. Short titles are static, longer titles
-scroll continuously with a pause at the start and end. No key callbacks,
-playback controls, artist, album or technical metadata are rendered.
+scroll continuously with a pause at the start and end. The top-left key
+toggles play/pause and the next key skips forward. The two outer-right keys
+send volume down/up to the selected volume backend when one is available; the
+centre key stays unused. A translucent action icon appears only while a key is
+held, leaving the idle display clean. Artist, album and technical metadata are
+not rendered.
 Radio presets with an optional `image_url` use the same artwork path and cache
 as Qobuz, with the station name in place of the title. Missing or failed artwork
 uses a dark background and the station name.
@@ -235,7 +239,13 @@ volume_target: auto
 The refresh interval includes render and USB time; slower hardware may miss
 frames rather than queue them. Existing files missing the new fields get the
 defaults automatically. Background shading accepts 0–100 percent (0 is unchanged artwork, 100 is black) and affects only the upper two rows. Both title and outline colours are quoted RGB hex codes. Outline width is 0–8 pixels (0 disables it). A lighter
-shade can improve contrast on bright artwork.
+shade can improve contrast on bright artwork. `volume_target` accepts
+`auto`, `qobuz`, `amplifier` or `none`. Auto prefers an available Qobuz
+volume backend, then an amplifier backend. Explicit choices do not fall back.
+Volume controls remain inactive when the selected backend is unavailable. The
+current build does not register Qobuz or IR amplifier volume backends; the
+interface is ready for those optional integrations. Set `none` to disable
+volume actions on the Stream Deck.
 
 Automated tests use Pillow and a simulated device; run
 `uv run python -m unittest -v` to include the rendering tests.
