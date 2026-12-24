@@ -140,7 +140,7 @@ diagnostic option. PyAV is the default, and radio always uses PyAV.
 | DSP | Native-rate shelf and peak filters, profile selection, preamp and live fades. Automated frequency-response and PCM tests passed; confirm Pi performance and listening behaviour. |
 | Local files | PyAV file decoding and seeking tested. A browsable local source, its own queue and controller are still to be implemented. |
 | Unified state and events | Internal Python facade, source adapters, capability-aware commands, immutable snapshots and latest-state subscriptions implemented. |
-| Control endpoints | Console implemented; Stream Deck now-playing display implemented (no key controls). IR receiver and web/API endpoints planned. |
+| Control endpoints | Console and Stream Deck display with hidden transport controls implemented. IR receiver, amplifier volume backend and web/API endpoints remain optional integrations. |
 | Audio observers | Planned. Add non-blocking PCM observation for spectrum visualisation, without degrading the playback path. |
 | Deployment | Main branch and MVP launcher. Service configuration, packaging, long-running resilience and observability remain. |
 
@@ -229,6 +229,7 @@ track_text_colour: "#666666"
 track_text_outline_colour: "#000000"
 track_text_outline_width: 2
 background_shading_percent: 65
+volume_target: auto
 ```
 
 The refresh interval includes render and USB time; slower hardware may miss
@@ -249,7 +250,7 @@ Restart the MVP to reload edited YAML.
 | --- | --- |
 | `config/alsa.yaml` ([example](config.example/alsa.yaml)) | Single Qobuz speaker, name, UUID, quality, ports and hardware output |
 | `config/radio.yaml` ([example](config.example/radio.yaml)) | Radio station IDs, names, stream URLs, optional image URLs and order |
-| `config/streamdeck.yaml` ([example](config.example/streamdeck.yaml)) | Optional display marquee pause settings |
+| `config/streamdeck.yaml` ([example](config.example/streamdeck.yaml)) | Display, spectrum and volume routing settings |
 | `config/dsp.yaml` ([example](config.example/dsp.yaml)) | DSP profiles, selected profile and enabled-by-default flag |
 | `~/.local/state/loudness/credentials.json` | Cached sign-in managed by qobuz-proxy (uses `$XDG_STATE_HOME/loudness` if set) |
 
