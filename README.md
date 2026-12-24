@@ -209,10 +209,11 @@ physical key gaps are omitted from both artwork and text). Japanese/CJK track
 titles use Noto Sans CJK JP Bold when installed; Latin titles retain DejaVu
 Sans Bold. Short titles are static, longer titles
 scroll continuously with a pause at the start and end. The top-left key
-toggles play/pause and the next key skips forward. The two outer-right keys
-send volume down/up to the selected volume backend when one is available; the
-centre key stays unused. A translucent action icon appears only while a key is
-held, leaving the idle display clean. Artist, album and technical metadata are
+toggles play/pause, followed by previous and next. The two outer-right keys
+send volume down/up to the selected volume backend when one is available.
+The play/pause icon shows the action taken at press time. Icons remain visible
+while held and fade after release over `control_fade_seconds` (default 1 second,
+range 0–10; zero hides immediately), leaving the idle display clean. Artist, album and technical metadata are
 not rendered.
 Radio presets with an optional `image_url` use the same artwork path and cache
 as Qobuz, with the station name in place of the title. Missing or failed artwork
@@ -235,6 +236,7 @@ track_text_outline_colour: "#000000"
 track_text_outline_width: 2
 background_shading_percent: 65
 volume_target: auto
+control_fade_seconds: 1.0
 ```
 
 The refresh interval includes render and USB time; slower hardware may miss
