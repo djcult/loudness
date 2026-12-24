@@ -25,6 +25,8 @@ class StreamDeckSettings:
     scroll_fps: float = DEFAULT_FPS
     scroll_speed_px_per_second: float = 48.0
     track_text_colour: str = "#666666"
+    track_text_outline_colour: str = "#000000"
+    track_text_outline_width: int = 2
 
 
 def load_streamdeck_settings(path=None):
@@ -43,16 +45,24 @@ def load_streamdeck_settings(path=None):
             raise ValueError(f"{name} must be a number between {low} and {high}")
         return float(value)
 
-    colour = data.get("track_text_colour", defaults.track_text_colour)
-    if not isinstance(colour, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", colour):
-        raise ValueError("track_text_colour must be a quoted #RRGGBB hex colour")
+    def colour(name, default):
+        value = data.get(name, default)
+        if not isinstance(value, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", value):
+            raise ValueError(f"{name} must be a quoted #RRGGBB hex colour")
+        return value
+
+    width = data.get("track_text_outline_width", defaults.track_text_outline_width)
+    if type(width) is not int or not 0 <= width <= 8:
+        raise ValueError("track_text_outline_width must be an integer between 0 and 8")
 
     return StreamDeckSettings(
         number("scroll_start_hold_seconds", defaults.scroll_start_hold_seconds, 0, 60),
         number("scroll_end_hold_seconds", defaults.scroll_end_hold_seconds, 0, 60),
         number("scroll_fps", defaults.scroll_fps, 1, 60),
         number("scroll_speed_px_per_second", defaults.scroll_speed_px_per_second, 1, 240),
-        colour,
+        colour("track_text_colour", defaults.track_text_colour),
+        colour("track_text_outline_colour", defaults.track_text_outline_colour),
+        width,
     )
 
 
@@ -126,7 +136,9 @@ class DeckOutput:
             start_hold=settings.scroll_start_hold_seconds,
             end_hold=settings.scroll_end_hold_seconds,
             speed=settings.scroll_speed_px_per_second,
-            text_colour=settings.track_text_colour)
+            text_colour=settings.track_text_colour,
+            outline_colour=settings.track_text_outline_colour,
+            outline_width=settings.track_text_outline_width)
         deck.reset()
         deck.set_brightness(50)
 

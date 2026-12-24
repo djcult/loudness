@@ -74,6 +74,28 @@ class MarqueeTest(unittest.TestCase):
         self.assertEqual(renderer._text.getpixel((0, 0)), 0)
         self.assertIsNone(renderer.render("I", artwork, 1))
 
+    def test_configurable_outline(self):
+        from PIL import Image
+        from now_playing import NowPlayingRenderer
+        from streamdeck_endpoint import load_streamdeck_settings
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "streamdeck.yaml"
+            path.write_text('track_text_outline_colour: "#FF0000"\ntrack_text_outline_width: 2\n')
+            settings = load_streamdeck_settings(path)
+            artwork = Image.new("RGB", (300, 300), "white")
+            for width in (settings.track_text_outline_width, 0):
+                renderer = NowPlayingRenderer((72, 72),
+                    outline_colour=settings.track_text_outline_colour, outline_width=width)
+                pixels = list(renderer.render("I", artwork, 0)[12].getdata())
+                self.assertEqual((255, 0, 0) in pixels, bool(width))
+            for bad in ("-1", "9", "true", "1.5"):
+                path.write_text("track_text_outline_width: " + bad)
+                with self.assertRaises(ValueError):
+                    load_streamdeck_settings(path)
+            path.write_text('track_text_outline_colour: "red"')
+            with self.assertRaises(ValueError):
+                load_streamdeck_settings(path)
+
     def test_only_bottom_row_changes_and_short_titles_are_static(self):
         from PIL import Image
         from now_playing import NowPlayingRenderer

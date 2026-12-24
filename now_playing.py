@@ -49,7 +49,7 @@ class NowPlayingRenderer:
 
     def __init__(self, key_size, gap=GAP, start_hold=START_HOLD_SECONDS,
                  end_hold=END_HOLD_SECONDS, speed=SCROLL_SPEED,
-                 text_colour=TRACK_TEXT_COLOUR):
+                 text_colour=TRACK_TEXT_COLOUR, outline_colour="#000000", outline_width=2):
         self.key_size = key_size
         self.gap = gap
         self.start_hold = start_hold
@@ -61,7 +61,8 @@ class NowPlayingRenderer:
         self.height = h
         self.padding = max(2, w // 10)
         self.font_size = max(8, round(h * .66))
-        self.outline_width = max(1, round(h / 36))
+        self.outline_width = outline_width
+        self.outline_colour = ImageColor.getrgb(outline_colour)
         self.font = ImageFont.truetype(FONT, self.font_size)
         self._cjk_font = None
         self._cjk_checked = False
@@ -119,7 +120,7 @@ class NowPlayingRenderer:
             self._title = title
             self._text = self._title_mask(title)
             self._outline = (self._text.filter(ImageFilter.MaxFilter(2 * self.outline_width + 1))
-                             if self._text is not None else None)
+                             if self._text is not None and self.outline_width else None)
             self._last = None
         mask = self._text
         viewport = self.width - 2 * self.padding
@@ -140,7 +141,8 @@ class NowPlayingRenderer:
         x = self.padding - offset if overflow else (self.width - mask.width) // 2
         y = (h - mask.height) // 2
         bounds = (x, y, x + mask.width, y + mask.height)
-        label_strip.paste((0, 0, 0), bounds, self._outline)
+        if self._outline is not None:
+            label_strip.paste(self.outline_colour, bounds, self._outline)
         label_strip.paste(self.text_colour, bounds, mask)
         for col in range(COLUMNS):
             tiles[-COLUMNS + col] = label_strip.crop((col * (w + self.gap), 0, col * (w + self.gap) + w, h))

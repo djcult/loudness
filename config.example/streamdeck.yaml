@@ -6,3 +6,7 @@ scroll_fps: 24
 scroll_speed_px_per_second: 48
 # Quoted RGB hex colour used for the track title.
 track_text_colour: "#666666"
+
+# Outline colour and width in pixels (0 disables the outline).
+track_text_outline_colour: "#000000"
+track_text_outline_width: 2

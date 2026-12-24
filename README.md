@@ -226,11 +226,13 @@ scroll_end_hold_seconds: 3.0
 scroll_fps: 24
 scroll_speed_px_per_second: 48
 track_text_colour: "#666666"
+track_text_outline_colour: "#000000"
+track_text_outline_width: 2
 ```
 
 The refresh interval includes render and USB time; slower hardware may miss
 frames rather than queue them. Existing files missing the new fields get the
-defaults automatically. The title colour is a quoted RGB hex code; a lighter
+defaults automatically. Both title and outline colours are quoted RGB hex codes. Outline width is 0–8 pixels (0 disables it). A lighter
 shade can improve contrast on bright artwork.
 
 Automated tests use Pillow and a simulated device; run
