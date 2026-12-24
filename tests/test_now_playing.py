@@ -44,6 +44,22 @@ class MarqueeTest(unittest.TestCase):
         self.assertEqual(len(tiles), 15)
         self.assertEqual(tiles[6].getpixel((0, 0)), (23, 45, 67))
 
+    def test_artwork_shading_keeps_bottom_row_at_original_brightness(self):
+        from PIL import Image
+        from now_playing import NowPlayingRenderer
+        renderer = NowPlayingRenderer((72, 72))
+        cover = Image.new("RGB", (300, 300), (200, 100, 40))
+        with patch.object(renderer, "_title_mask", return_value=Image.new("L", (10, 10), 255)):
+            tiles = renderer.render("TITLE", cover, 0)
+        for tile in tiles[:10]:
+            self.assertEqual(tile.getpixel((0, 0)), (70, 35, 14))
+        for tile in tiles[10:]:
+            self.assertEqual(tile.getpixel((0, 0)), (200, 100, 40))
+        self.assertEqual(tiles[12].getpixel((36, 36)), (102, 102, 102))
+        # No artwork: keep the existing dark fallback without extra shading.
+        fallback = renderer.render("TITLE", None, 0)
+        self.assertTrue(all(tile.getpixel((0, 0)) == (16, 16, 16) for tile in fallback))
+
     def test_only_bottom_row_changes_and_short_titles_are_static(self):
         from PIL import Image
         from now_playing import NowPlayingRenderer

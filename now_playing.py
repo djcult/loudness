@@ -105,9 +105,12 @@ class NowPlayingRenderer:
         if self._tiles is None or self._cover is not artwork:
             self._cover = artwork
             canvas = self._background(artwork)
+            strip_top = canvas.height - self.height
+            self._strip = canvas.crop((0, strip_top, self.width, canvas.height))
+            if artwork is not None:
+                upper = canvas.crop((0, 0, self.width, strip_top))
+                canvas.paste(Image.blend(upper, Image.new("RGB", upper.size), .65), (0, 0))
             self._tiles = slice_tiles(canvas, self.key_size, self.gap)
-            strip = canvas.crop((0, canvas.height - self.height, self.width, canvas.height))
-            self._strip = Image.blend(strip, Image.new("RGB", strip.size), .65)
             self._last = None
         if title != self._title:
             self._title = title
@@ -128,10 +131,10 @@ class NowPlayingRenderer:
         # The title uses exactly the same virtual X coordinates as artwork.
         # Pixels corresponding to the physical bezels are omitted on slicing.
         w, h = self.key_size
-        dimmed = self._strip.copy()
+        label_strip = self._strip.copy()
         x = self.padding - offset if overflow else (self.width - mask.width) // 2
         y = (h - mask.height) // 2
-        dimmed.paste(self.text_colour, (x, y, x + mask.width, y + mask.height), mask)
+        label_strip.paste(self.text_colour, (x, y, x + mask.width, y + mask.height), mask)
         for col in range(COLUMNS):
-            tiles[-COLUMNS + col] = dimmed.crop((col * (w + self.gap), 0, col * (w + self.gap) + w, h))
+            tiles[-COLUMNS + col] = label_strip.crop((col * (w + self.gap), 0, col * (w + self.gap) + w, h))
         return tiles

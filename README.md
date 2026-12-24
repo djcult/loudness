@@ -201,8 +201,9 @@ sh mvp.sh --quiet-qobuz --streamdeck
 ```
 
 It reads the common PlayerController state subscription. Album artwork is
-cropped to fill the complete gap-aware 5×3 canvas; the bottom row is a dimmed
-strip with bold uppercase track title on the same virtual canvas (30-pixel
+cropped to fill the complete gap-aware 5×3 canvas; the upper two rows are dimmed
+by 65%, while the bottom row retains normal artwork brightness with bold uppercase
+track title on the same virtual canvas (30-pixel
 physical key gaps are omitted from both artwork and text). Japanese/CJK track
 titles use Noto Sans CJK JP Bold when installed; Latin titles retain DejaVu
 Sans Bold. Short titles are static, longer titles
