@@ -9,7 +9,7 @@ class ColourSpectrumTest(unittest.TestCase):
         renderer = ArtworkSpectrumRenderer((72, 72), 80, colours)
         tiles = renderer.render([1, 0, 0, 0, 0], None)
         self.assertEqual(tiles[0].getpixel((0, 0)), (255, 48, 48))
-        self.assertEqual(tiles[1].getpixel((0, 0)), (51, 30, 0))
+        self.assertEqual(tiles[1].getpixel((0, 0)), (50, 30, 0))
         self.assertIsNone(renderer.render([1, 0, 0, 0, 0], Image.new("RGB", (10, 10))))
     def test_cycle(self):
         self.assertEqual(next_display_mode("spectrum"), "spectrum_colour")

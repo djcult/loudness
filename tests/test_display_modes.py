@@ -7,7 +7,8 @@ class DisplayModeTests(unittest.TestCase):
     def test_cycle(self):
         self.assertEqual(next_display_mode("now_playing"), "spectrum_title")
         self.assertEqual(next_display_mode("spectrum_title"), "spectrum")
-        self.assertEqual(next_display_mode("spectrum"), "now_playing")
+        self.assertEqual(next_display_mode("spectrum"), "spectrum_colour")
+        self.assertEqual(next_display_mode("spectrum_colour"), "now_playing")
 
     def test_overlay_preserves_upper_tiles(self):
         r = NowPlayingRenderer((72, 72), text_colour="#FFFFFF")
