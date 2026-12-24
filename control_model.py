@@ -105,24 +105,32 @@ class VolumeRouter:
         return controller is not None and controller.available()
 
     @property
-    def selected(self):
+    def selected_name(self):
         if self.target == "none":
             return None
-        if self.target == "auto":
-            # Prefer player volume when available; otherwise use the amplifier.
-            return next((self.controllers.get(name) for name in ("qobuz", "amplifier")
-                         if self._available(self.controllers.get(name))), None)
-        controller = self.controllers.get(self.target)
-        return controller if self._available(controller) else None
+        names = ("qobuz", "amplifier") if self.target == "auto" else (self.target,)
+        return next((name for name in names
+                     if self._available(self.controllers.get(name))), None)
+
+    @property
+    def selected(self):
+        name = self.selected_name
+        return self.controllers.get(name) if name is not None else None
 
     @property
     def available(self):
         return self.selected is not None
 
-    async def change(self, steps):
-        controller = self.selected
-        if controller is None:
-            return CommandResult(False, "Volume control is unavailable.")
+    async def change_on(self, name, steps):
+        controller = self.controllers.get(name)
+        if not self._available(controller):
+            return CommandResult(False, f"Volume controller unavailable: {name}.")
         if type(steps) is not int or steps == 0:
             return CommandResult(False, "Volume change must be a non-zero integer.")
         return await controller.change(steps)
+
+    async def change(self, steps):
+        name = self.selected_name
+        if name is None:
+            return CommandResult(False, "Volume control is unavailable.")
+        return await self.change_on(name, steps)
