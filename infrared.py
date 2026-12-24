@@ -6,7 +6,6 @@ import asyncio
 from dataclasses import dataclass
 from pathlib import Path
 import shutil
-import time
 
 import yaml
 from control_model import CommandResult
