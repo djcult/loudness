@@ -4,7 +4,7 @@ import asyncio
 import importlib
 from contextlib import asynccontextmanager
 
-from control_model import Action, CommandResult, MediaSource, PlayerState, QueueItem, SourceState, Status, Track
+from control_model import Action, CommandResult, MediaSource, PlayerState, QueueItem, SourceState, Status, Track, VolumeRouter
 
 
 class QobuzMediaSource:
@@ -74,7 +74,7 @@ class RadioMediaSource:
 class PlayerController:
     """One in-process API for any endpoint. A command addresses the selected source."""
 
-    def __init__(self, manager, qobuz: QobuzMediaSource):
+    def __init__(self, manager, qobuz: QobuzMediaSource, volume_controllers=None, volume_target="auto"):
         self.manager = manager
         self.sources: dict[str, MediaSource] = {
             "qobuz": qobuz, "radio": RadioMediaSource(manager)
@@ -83,6 +83,7 @@ class PlayerController:
         self._subscribers = set()
         self._last = None
         self._commands = asyncio.Lock()
+        self.volume = VolumeRouter(volume_controllers, volume_target)
 
     def get_state(self):
         active = self.manager.active
@@ -136,6 +137,16 @@ class PlayerController:
                 return await source.execute(action, position_ms)
             finally:
                 self._publish()
+
+    @property
+    def volume_available(self):
+        return self.volume.available
+
+    def set_volume_target(self, target):
+        self.volume.set_target(target)
+
+    async def change_volume(self, steps):
+        return await self.volume.change(steps)
 
     async def play(self): return await self.execute(Action.PLAY)
     async def pause(self): return await self.execute(Action.PAUSE)
