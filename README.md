@@ -250,21 +250,45 @@ fixed in this build. Set `none` to disable volume actions on the Stream Deck.
 
 ### Optional IR-Droid volume sending
 
-The optional transmitter uses the same IR-Droid v3 and Audiolab RC-5 codes
-from the earlier controller implementation. Install the Linux IR tools and
-confirm the device path reported on the Pi:
+The optional transmitter uses the IR-Droid v3 and Audiolab RC-5 codes
+from the earlier controller implementation. The copied volume codes are down
+`0x1611` and up `0x1610`. Install the Linux IR tools and confirm the device
+path reported on the Pi:
 
 ```sh
 sudo apt install ir-keytable
 ls -l /dev/lirc*
 ```
 
-Enable sending in the generated `config/infrared.yaml` and check the device and
-two RC-5 codes. The example defaults to `/dev/lirc0`, volume down `0x1611`
-and volume up `0x1610`. Ensure the Loudness service user can write to the LIRC
-device. This integration sends volume commands only; it does not start an IR
-receiver. With `volume_target: auto`, the amplifier backend is selected when
-available because the current Qobuz renderer has fixed volume.
+Enable sending in the generated `config/infrared.yaml` and check the device
+and codes. The example defaults to `/dev/lirc0`. Loudness runs as the service
+user without sudo and needs write access to the LIRC device. If you already
+installed the udev permissions for the earlier controller, they should still
+apply; check the device owner and group with `ls -l /dev/lirc0`.
+
+For a fresh setup, install this persistent udev rule. It grants the `input`
+group read/write access to the IR-Droid LIRC and input event devices, plus
+write access to the receiver protocol setting (the receiver is not used by
+this Loudness integration):
+
+```sh
+sudo tee /etc/udev/rules.d/70-irdroid.rules >/dev/null <<'EOF'
+# IR Droid v3: LIRC TX, input RX, and protocol configuration.
+SUBSYSTEM=="lirc", ATTRS{idVendor}=="04d8", ATTRS{idProduct}=="f58b", GROUP="input", MODE="0660"
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{idVendor}=="04d8", ATTRS{idProduct}=="f58b", GROUP="input", MODE="0660"
+ACTION=="add", SUBSYSTEM=="rc", ATTRS{idVendor}=="04d8", ATTRS{idProduct}=="f58b", RUN+="/bin/chgrp input /sys%p/protocols", RUN+="/bin/chmod g+w /sys%p/protocols"
+EOF
+sudo usermod -aG input pi
+sudo udevadm control --reload-rules
+sudo reboot
+```
+
+Replace `pi` if Loudness runs as another user. Reboot applies the rule and
+group membership; alternatively, replug the transceiver and restart the
+service after the user’s new group membership takes effect. With
+`volume_target: auto`, the amplifier backend is selected when available
+because the current Qobuz renderer has fixed volume. This integration sends
+volume commands only; it does not start an IR receiver.
 
 Automated tests use Pillow and a simulated device; run
 `uv run python -m unittest -v` to include the rendering tests.
