@@ -1,0 +1,86 @@
+"""Optional IR-Droid RC-5 transmitter used as an amplifier volume backend.
+
+The transmitter is deliberately separate from any IR receiver or playback input.
+"""
+import asyncio
+from dataclasses import dataclass
+from pathlib import Path
+import shutil
+import time
+
+import yaml
+from control_model import CommandResult
+
+
+@dataclass(frozen=True)
+class InfraredSettings:
+    enabled: bool = False
+    device: str = "/dev/lirc0"
+    volume_down_code: int = 0x1611
+    volume_up_code: int = 0x1610
+
+
+def load_infrared_settings(path):
+    with Path(path).open() as file:
+        data = yaml.safe_load(file)
+    if not isinstance(data, dict):
+        raise ValueError("Infrared configuration must be a mapping")
+    enabled = data.get("enabled", False)
+    device = data.get("device", "/dev/lirc0")
+    transmit = data.get("transmit", {})
+    if type(enabled) is not bool:
+        raise ValueError("infrared enabled must be true or false")
+    if not isinstance(device, str) or not device.startswith("/dev/"):
+        raise ValueError("infrared device must be a /dev/ path")
+    if not isinstance(transmit, dict):
+        raise ValueError("infrared transmit must be a mapping")
+    down = transmit.get("volume_down", 0x1611)
+    up = transmit.get("volume_up", 0x1610)
+    for label, code in (("volume_down", down), ("volume_up", up)):
+        if type(code) is not int or not 0 <= code <= 0x1F7F:
+            raise ValueError(f"transmit {label} must be an RC-5 code from 0 to 0x1f7f")
+    return InfraredSettings(enabled, device, down, up)
+
+
+class IrAmplifierController:
+    """Send configured Audiolab RC-5 volume commands through ir-ctl."""
+
+    def __init__(self, settings):
+        self.settings = settings
+        self.lock = asyncio.Lock()
+
+    def available(self):
+        return (self.settings.enabled and Path(self.settings.device).exists()
+                and shutil.which("ir-ctl") is not None)
+
+    async def _send_once(self, code):
+        process = await asyncio.create_subprocess_exec(
+            "ir-ctl", "-d", self.settings.device,
+            f"--scancode=rc5:0x{code:04x}",
+            stderr=asyncio.subprocess.PIPE,
+        )
+        try:
+            _, error = await asyncio.wait_for(process.communicate(), 3)
+        except asyncio.TimeoutError:
+            process.kill()
+            await process.wait()
+            raise RuntimeError("IR transmitter timed out")
+        if process.returncode:
+            detail = error.decode(errors="replace").strip()
+            raise RuntimeError(detail or "ir-ctl failed")
+
+    async def change(self, steps):
+        if type(steps) is not int or steps == 0:
+            return CommandResult(False, "IR volume change must be a non-zero integer.")
+        if not self.available():
+            return CommandResult(False, "IR amplifier volume controller unavailable.")
+        code = self.settings.volume_up_code if steps > 0 else self.settings.volume_down_code
+        async with self.lock:
+            try:
+                for index in range(abs(steps)):
+                    await self._send_once(code)
+                    if index + 1 < abs(steps):
+                        await asyncio.sleep(0.1)
+            except Exception as exc:
+                return CommandResult(False, f"IR volume transmission failed ({type(exc).__name__}).")
+        return CommandResult(True, f"Sent {abs(steps)} IR volume step(s).")
