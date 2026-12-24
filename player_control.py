@@ -84,7 +84,7 @@ class PlayerController:
         self._last = None
         self._commands = asyncio.Lock()
         self.volume = VolumeRouter(volume_controllers, volume_target)
-        self._applied_dsp_volume_steps = 0
+        self._applied_dsp_volume_steps = {}
 
     def get_state(self):
         active = self.manager.active
@@ -166,18 +166,37 @@ class PlayerController:
                 self._publish()
 
     async def sync_dsp_volume_adjustment(self):
-        """Move the selected volume backend to the active profile's step offset."""
+        """Keep profile offsets on the selected backend and remove stale offsets."""
         dsp = self.manager.dsp
         desired = dsp.active_volume_adjustment_steps if dsp is not None else 0
-        delta = desired - self._applied_dsp_volume_steps
+        selected = self.volume.selected_name
+
+        # Remove this profile's offset from any backend that is no longer selected
+        # before applying it elsewhere; otherwise auto-routing could double it.
+        for name, applied in tuple(self._applied_dsp_volume_steps.items()):
+            if name != selected or desired == 0:
+                try:
+                    result = await self.volume.change_on(name, -applied)
+                except Exception as exc:
+                    return CommandResult(False, f"Volume adjustment failed ({type(exc).__name__}).")
+                if not result.accepted:
+                    return result
+                del self._applied_dsp_volume_steps[name]
+
+        if desired == 0:
+            return CommandResult(True)
+        if selected is None:
+            return CommandResult(False, "Volume control is unavailable.")
+        applied = self._applied_dsp_volume_steps.get(selected, 0)
+        delta = desired - applied
         if delta == 0:
             return CommandResult(True)
         try:
-            result = await self.volume.change(delta)
+            result = await self.volume.change_on(selected, delta)
         except Exception as exc:
             return CommandResult(False, f"Volume adjustment failed ({type(exc).__name__}).")
         if result.accepted:
-            self._applied_dsp_volume_steps = desired
+            self._applied_dsp_volume_steps[selected] = desired
         return result
 
     async def set_dsp(self, enabled=None, profile=None):
