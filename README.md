@@ -526,3 +526,7 @@ The DAC's effective precision remains a hardware property.
 The reference decoder, PCM writer and original shelf EQ implementation are
 adapted from [djcult/qobuz-proxy](https://github.com/djcult/qobuz-proxy) under
 the [MIT licence](audio/LICENSE).
+
+### Experimental artwork spectrum
+
+Set `display_mode: spectrum` in `config/streamdeck.yaml` and restart with `--streamdeck`. Five logarithmic bands reveal artwork bottom-up, with continuous intensity and no text. Defaults: 80% resting shade, 40 FPS, 15 ms attack, 100 ms decay. The post-DSP PCM tap uses a bounded worker queue and ALSA delay estimates; no audio samples are modified. Analysis uses overlapping ~100 ms windows at 10 ms hops. USB throughput and visual synchronisation require hardware testing. Set `display_mode: now_playing` to revert.

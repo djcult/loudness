@@ -28,6 +28,13 @@ class StreamDeckSettings:
     track_text_outline_colour: str = "#000000"
     track_text_outline_width: int = 2
     background_shading_percent: float = 65
+    display_mode: str = "now_playing"
+    spectrum_fps: float = 40
+    spectrum_shading_percent: float = 80
+    spectrum_attack_ms: float = 15
+    spectrum_decay_ms: float = 100
+    spectrum_floor_db: float = -60
+    spectrum_ceiling_db: float = -12
 
 
 def load_streamdeck_settings(path=None):
@@ -56,6 +63,9 @@ def load_streamdeck_settings(path=None):
     if type(width) is not int or not 0 <= width <= 8:
         raise ValueError("track_text_outline_width must be an integer between 0 and 8")
 
+    mode = data.get("display_mode", defaults.display_mode)
+    if mode not in ("now_playing", "spectrum"):
+        raise ValueError("display_mode must be now_playing or spectrum")
     return StreamDeckSettings(
         number("scroll_start_hold_seconds", defaults.scroll_start_hold_seconds, 0, 60),
         number("scroll_end_hold_seconds", defaults.scroll_end_hold_seconds, 0, 60),
@@ -65,6 +75,13 @@ def load_streamdeck_settings(path=None):
         colour("track_text_outline_colour", defaults.track_text_outline_colour),
         width,
         number("background_shading_percent", defaults.background_shading_percent, 0, 100),
+        mode,
+        number("spectrum_fps", 40, 1, 60),
+        number("spectrum_shading_percent", 80, 0, 100),
+        number("spectrum_attack_ms", 15, 1, 500),
+        number("spectrum_decay_ms", 100, 1, 2000),
+        number("spectrum_floor_db", -60, -100, -30),
+        number("spectrum_ceiling_db", -12, -29, 0),
     )
 
 
@@ -142,6 +159,9 @@ class DeckOutput:
             outline_colour=settings.track_text_outline_colour,
             outline_width=settings.track_text_outline_width,
             background_shading_percent=settings.background_shading_percent)
+        if settings.display_mode == "spectrum":
+            from artwork_spectrum import ArtworkSpectrumRenderer
+            self.renderer = ArtworkSpectrumRenderer(deck.key_image_format()["size"], settings.spectrum_shading_percent)
         deck.reset()
         deck.set_brightness(50)
 
@@ -181,9 +201,10 @@ async def run_streamdeck(player, output=None, config_path=None):
     try:
         settings = load_streamdeck_settings(config_path)
         output = output if output is not None else DeckOutput(settings)
+        fps = settings.spectrum_fps if settings.display_mode == "spectrum" else settings.scroll_fps
         await native_call(output.open)
         log.info("Stream Deck now playing display ready (display only, target %.1f FPS)",
-                 settings.scroll_fps)
+                 fps)
         timeout = aiohttp.ClientTimeout(total=8)
         async with aiohttp.ClientSession(timeout=timeout) as http, player.subscribe() as events:
             while True:
@@ -218,8 +239,13 @@ async def run_streamdeck(player, output=None, config_path=None):
                         cache[art_url] = artwork
                         if len(cache) > 4:
                             cache.popitem(last=False)
-                await native_call(output.show, title, artwork, loop.time() - started)
-                await asyncio.sleep(frame_delay(frame_started, loop.time(), settings.scroll_fps))
+                if settings.display_mode == "spectrum":
+                    tap = getattr(player, "spectrum", None)
+                    levels = tap.levels() if tap else (0,) * 5
+                    await native_call(output.show, levels, artwork, 0)
+                else:
+                    await native_call(output.show, title, artwork, loop.time() - started)
+                await asyncio.sleep(frame_delay(frame_started, loop.time(), fps))
     except asyncio.CancelledError:
         raise
     except Exception as exc:

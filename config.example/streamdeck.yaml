@@ -13,3 +13,12 @@ track_text_outline_width: 2
 
 # Upper two rows: percentage of artwork brightness removed (0–100).
 background_shading_percent: 65
+
+# Experimental artwork spectrum (opt in).
+display_mode: now_playing
+spectrum_fps: 40
+spectrum_shading_percent: 80
+spectrum_attack_ms: 15
+spectrum_decay_ms: 100
+spectrum_floor_db: -60
+spectrum_ceiling_db: -12
