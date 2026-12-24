@@ -261,9 +261,12 @@ class LogManager:
 
     def status(self):
         qobuz = self.loggers.get("qobuz_proxy", self.console_level)
-        file = f"{self.settings.file_level} → {self.settings.path}" if self.file else "unavailable"
-        return (f"Console: {self.console_level if self.enabled else 'OFF'} · "
-                f"Qobuz: {qobuz} · File: {file}")
+        loudness = self.console_level if self.enabled else "OFF"
+        qobuz = qobuz if self.enabled else "OFF"
+        file = (f"  Level:    {self.settings.file_level}\n"
+                f"  Path:     {self.settings.path}" if self.file else "  Unavailable")
+        return (f"Console:\n  Loudness: {loudness}\n  Qobuz:    {qobuz}\n"
+                f"File:\n{file}")
 
     def tail(self, count=30):
         if type(count) is not int or not 1 <= count <= 500:
