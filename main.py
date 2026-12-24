@@ -117,7 +117,7 @@ if __name__ == "__main__":
     parser.add_argument("--radio", type=Path, default=Path("config.example/radio.yaml"))
     parser.add_argument("--dsp", type=Path, default=Path("config.example/dsp.yaml"))
     parser.add_argument("--decoder", choices=("pyav", "flac"), default="pyav")
-    parser.add_argument("--streamdeck", action="store_true", help="Enable the display-only 15-key Stream Deck endpoint")
+    parser.add_argument("--streamdeck", action="store_true", help="Enable the 15-key Stream Deck display and hidden controls")
     parser.add_argument("--streamdeck-config", type=Path, help="Stream Deck settings YAML")
     parser.add_argument("--quiet-qobuz", action="store_true", help="Hide qobuz-proxy debug and info logs")
     asyncio.run(run(parser.parse_args()))
