@@ -410,11 +410,21 @@ does not establish that the renderer received a Play command.
 
 The default is bit-perfect bypass. The supplied loudness filter is the current tuned profile.
 
+A profile may define a signed integer `volume_adjustment_steps` from −50 to +50.
+These are increments from the selected volume controller, not decibels. Enabling
+that profile applies its configured offset; disabling DSP means zero. Switching
+profiles applies only the difference: moving from +3 to −1 sends −4 steps, and
+turning DSP off from −1 sends +1. If no selected volume backend is available,
+DSP still changes and the command reports that the volume adjustment was not
+applied. The currently registered controller set is empty, so connect a Qobuz
+or amplifier volume backend before relying on this setting.
+
 ```yaml
 enabled: false
 profile: loudness
 profiles:
   loudness:
+    volume_adjustment_steps: 1
     preamp_db: -6.0
     filters:
       - type: low_shelf
