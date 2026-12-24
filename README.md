@@ -244,10 +244,9 @@ defaults automatically. Background shading accepts 0–100 percent (0 is unchang
 shade can improve contrast on bright artwork. `volume_target` accepts
 `auto`, `qobuz`, `amplifier` or `none`. Auto prefers an available Qobuz
 volume backend, then an amplifier backend. Explicit choices do not fall back.
-Volume controls remain inactive when the selected backend is unavailable. The
-current build does not register Qobuz or IR amplifier volume backends; the
-interface is ready for those optional integrations. Set `none` to disable
-volume actions on the Stream Deck.
+Volume controls remain inactive when the selected backend is unavailable.
+The IR amplifier backend is registered and disabled by default. Qobuz volume is
+fixed in this build. Set `none` to disable volume actions on the Stream Deck.
 
 ### Optional IR-Droid volume sending
 
