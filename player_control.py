@@ -85,6 +85,8 @@ class PlayerController:
         self._commands = asyncio.Lock()
         self.volume = VolumeRouter(volume_controllers, volume_target)
         self._applied_dsp_volume_steps = {}
+        self._volume_adjustment_lock = asyncio.Lock()
+        self._observed_volume_controller = self.volume.selected_name
 
     def get_state(self):
         active = self.manager.active
@@ -122,8 +124,13 @@ class PlayerController:
 
     async def observe(self, interval=.25):
         # Read existing authoritative state at a bounded rate; no extra network
-        # requests and no callbacks on the native audio worker.
+        # requests and no callbacks on the native audio worker. Reconcile profile
+        # offsets only when automatic/explicit controller availability changes.
         while True:
+            selected_volume_controller = self.volume.selected_name
+            if selected_volume_controller != self._observed_volume_controller:
+                self._observed_volume_controller = selected_volume_controller
+                await self.sync_dsp_volume_adjustment()
             self._publish()
             await asyncio.sleep(interval)
 
@@ -166,6 +173,10 @@ class PlayerController:
                 self._publish()
 
     async def sync_dsp_volume_adjustment(self):
+        async with self._volume_adjustment_lock:
+            return await self._sync_dsp_volume_adjustment()
+
+    async def _sync_dsp_volume_adjustment(self):
         """Keep profile offsets on the selected backend and remove stale offsets."""
         dsp = self.manager.dsp
         desired = dsp.active_volume_adjustment_steps if dsp is not None else 0
