@@ -3,7 +3,7 @@
 import logging
 import unicodedata
 
-from PIL import Image, ImageColor, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageColor, ImageDraw, ImageFont, ImageOps, ImageFilter
 
 COLUMNS, ROWS, GAP = 5, 3, 30
 FONT = "DejaVuSans-Bold.ttf"
@@ -61,6 +61,7 @@ class NowPlayingRenderer:
         self.height = h
         self.padding = max(2, w // 10)
         self.font_size = max(8, round(h * .66))
+        self.outline_width = max(1, round(h / 36))
         self.font = ImageFont.truetype(FONT, self.font_size)
         self._cjk_font = None
         self._cjk_checked = False
@@ -69,6 +70,7 @@ class NowPlayingRenderer:
         self._strip = None
         self._title = None
         self._text = None
+        self._outline = None
         self._last = None
 
     def _background(self, artwork):
@@ -92,7 +94,8 @@ class NowPlayingRenderer:
         if not title:
             return None
         font = self._font_for(title)
-        bbox = font.getbbox(title)
+        # Reserve space for the outline when centring or scrolling the title.
+        bbox = font.getbbox(title, stroke_width=self.outline_width)
         width = max(1, bbox[2] - bbox[0])
         height = max(1, bbox[3] - bbox[1])
         mask = Image.new("L", (width, height), 0)
@@ -115,6 +118,8 @@ class NowPlayingRenderer:
         if title != self._title:
             self._title = title
             self._text = self._title_mask(title)
+            self._outline = (self._text.filter(ImageFilter.MaxFilter(2 * self.outline_width + 1))
+                             if self._text is not None else None)
             self._last = None
         mask = self._text
         viewport = self.width - 2 * self.padding
@@ -134,7 +139,9 @@ class NowPlayingRenderer:
         label_strip = self._strip.copy()
         x = self.padding - offset if overflow else (self.width - mask.width) // 2
         y = (h - mask.height) // 2
-        label_strip.paste(self.text_colour, (x, y, x + mask.width, y + mask.height), mask)
+        bounds = (x, y, x + mask.width, y + mask.height)
+        label_strip.paste((0, 0, 0), bounds, self._outline)
+        label_strip.paste(self.text_colour, bounds, mask)
         for col in range(COLUMNS):
             tiles[-COLUMNS + col] = label_strip.crop((col * (w + self.gap), 0, col * (w + self.gap) + w, h))
         return tiles

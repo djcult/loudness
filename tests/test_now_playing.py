@@ -60,6 +60,20 @@ class MarqueeTest(unittest.TestCase):
         fallback = renderer.render("TITLE", None, 0)
         self.assertTrue(all(tile.getpixel((0, 0)) == (16, 16, 16) for tile in fallback))
 
+    def test_title_has_black_outline_on_bright_artwork(self):
+        from PIL import Image
+        from now_playing import NowPlayingRenderer
+        renderer = NowPlayingRenderer((72, 72), text_colour="#666666")
+        artwork = Image.new("RGB", (300, 300), "white")
+        tiles = renderer.render("I", artwork, 0)
+        pixels = list(tiles[12].getdata())
+        self.assertIn((0, 0, 0), pixels)
+        self.assertIn((102, 102, 102), pixels)
+        self.assertIn((255, 255, 255), pixels)
+        # Cached mask includes padding for the stroke around the glyph.
+        self.assertEqual(renderer._text.getpixel((0, 0)), 0)
+        self.assertIsNone(renderer.render("I", artwork, 1))
+
     def test_only_bottom_row_changes_and_short_titles_are_static(self):
         from PIL import Image
         from now_playing import NowPlayingRenderer
