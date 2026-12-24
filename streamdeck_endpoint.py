@@ -42,6 +42,7 @@ class StreamDeckSettings:
     spectrum_floor_db: float = -60
     spectrum_ceiling_db: float = -12
     volume_target: str = "auto"
+    control_fade_seconds: float = 1.0
 
 
 def load_streamdeck_settings(path=None):
@@ -93,6 +94,7 @@ def load_streamdeck_settings(path=None):
         number("spectrum_floor_db", -60, -100, -30),
         number("spectrum_ceiling_db", -12, -29, 0),
         volume_target,
+        number("control_fade_seconds", 1.0, 0, 10),
     )
 
 
@@ -149,6 +151,7 @@ class DeckOutput:
         self.renderer = None
         self.key_handler = None
         self.pressed_controls = set()
+        self.control_opacity = {}
         self.playing = False
         self.volume_available = False
 
@@ -181,6 +184,7 @@ class DeckOutput:
 
     def set_controls_state(self, pressed, playing, volume_available):
         self.pressed_controls = set(pressed)
+        self.control_opacity = dict(pressed) if isinstance(pressed, dict) else {k: 1.0 for k in pressed}
         self.playing = bool(playing)
         self.volume_available = bool(volume_available)
 
@@ -190,7 +194,7 @@ class DeckOutput:
         from PIL import Image, ImageDraw
         result = list(tiles)
         for key in self.pressed_controls:
-            if key not in (0, 1, 3, 4) or (key in (3, 4) and not self.volume_available):
+            if key not in (0, 1, 2, 3, 4) or (key in (3, 4) and not self.volume_available):
                 continue
             tile = result[key].convert("RGBA")
             icon = Image.new("RGBA", tile.size, (0, 0, 0, 0))
@@ -208,7 +212,7 @@ class DeckOutput:
             elif key == 0:
                 draw.polygon([(cx - 14, cy - 18), (cx - 14, cy + 14), (cx + 12, cy - 2)], fill=shadow)
                 draw.polygon([(cx - 17, cy - 20), (cx - 17, cy + 12), (cx + 9, cy - 4)], fill=white)
-            elif key == 1:
+            elif key in (1, 2):
                 draw.polygon([(cx - 19, cy - 16), (cx - 19, cy + 12), (cx + 2, cy - 2)], fill=shadow)
                 draw.polygon([(cx - 22, cy - 18), (cx - 22, cy + 10), (cx - 1, cy - 4)], fill=white)
                 line([(cx + 11, cy - 15), (cx + 11, cy + 15)], 5)
@@ -218,6 +222,11 @@ class DeckOutput:
                 line([(cx + 9, cy), (cx + 19, cy)], 4)
                 if key == 4:
                     line([(cx + 14, cy - 5), (cx + 14, cy + 5)], 4)
+            if key == 1:
+                icon = icon.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+            opacity = self.control_opacity.get(key, 1.0)
+            if opacity < 1.0:
+                icon.putalpha(icon.getchannel("A").point(lambda a: round(a * opacity)))
             result[key] = Image.alpha_composite(tile, icon).convert("RGB")
         return result
 
@@ -238,6 +247,7 @@ class DeckOutput:
             from artwork_spectrum import ArtworkSpectrumRenderer
             self.spectrum_renderer = ArtworkSpectrumRenderer(self.key_size, settings.spectrum_shading_percent)
         self.previous_tiles = [None] * 15
+        self._base_tiles = None
 
     def show_startup(self):
         from PIL import Image, ImageOps
@@ -262,7 +272,11 @@ class DeckOutput:
             if self.mode == "spectrum_title":
                 tiles = self.renderer.overlay_title(name, list(self.spectrum_renderer.tiles), elapsed)
 
-        self._send_tiles(self._overlay_controls(tiles))
+        if tiles is not None:
+            self._base_tiles = tiles
+        tiles = getattr(self, "_base_tiles", None)
+        if tiles is not None:
+            self._send_tiles(self._overlay_controls(tiles))
 
     def _send_tiles(self, tiles):
         if tiles is None:
@@ -302,19 +316,28 @@ async def run_streamdeck(player, output=None, config_path=None):
         if hasattr(player, "set_volume_target"):
             player.set_volume_target(settings.volume_target)
         pressed = set()
+        released = {}
+        pause_action = False
         def key_event(key, down):
+            nonlocal pause_action
             was_pressed = key in pressed
             if down:
                 pressed.add(key)
+                released.pop(key, None)
+                if key == 0 and not was_pressed:
+                    pause_action = player.get_state().active.status is Status.PLAYING
             else:
                 pressed.discard(key)
-            if down and not was_pressed and key in (0, 1, 3, 4):
-                async def command():
+                if was_pressed:
+                    released[key] = loop.time()
+            if down and not was_pressed and key in (0, 1, 2, 3, 4):
+                async def command(pause=pause_action):
                     try:
                         if key == 0:
-                            current = player.get_state().active.status
-                            await (player.pause() if current is Status.PLAYING else player.play())
+                            await (player.pause() if pause else player.play())
                         elif key == 1:
+                            await player.previous()
+                        elif key == 2:
                             await player.next()
                         elif key in (3, 4) and getattr(player, "volume_available", False):
                             await player.change_volume(-1 if key == 3 else 1)
@@ -376,7 +399,15 @@ async def run_streamdeck(player, output=None, config_path=None):
                     continue
                 startup = False
                 if hasattr(output, "set_controls_state"):
-                    output.set_controls_state(pressed, player.get_state().active.status is Status.PLAYING,
+                    visible = {key: 1.0 for key in pressed}
+                    for key, released_at in list(released.items()):
+                        fade = settings.control_fade_seconds
+                        opacity = 1.0 - (frame_started - released_at) / fade if fade else 0.0
+                        if opacity > 0:
+                            visible[key] = min(1.0, opacity)
+                        else:
+                            released.pop(key, None)
+                    output.set_controls_state(visible, pause_action,
                                               getattr(player, "volume_available", False))
                 if mode != "now_playing":
                     tap = getattr(player, "spectrum", None)
