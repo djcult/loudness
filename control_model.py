@@ -77,3 +77,52 @@ class MediaSource(Protocol):
     def snapshot(self) -> SourceState: ...
     async def select(self, preset: str | None = None) -> CommandResult: ...
     async def execute(self, action: Action, position_ms: int | None = None) -> CommandResult: ...
+
+
+class VolumeController(Protocol):
+    """Optional hardware or player volume control exposed to input endpoints."""
+
+    def available(self) -> bool: ...
+    async def change(self, steps: int) -> CommandResult: ...
+
+
+class VolumeRouter:
+    """Select an available volume backend without coupling it to playback."""
+
+    TARGETS = ("auto", "qobuz", "amplifier", "none")
+
+    def __init__(self, controllers=None, target="auto"):
+        self.controllers = dict(controllers or {})
+        self.set_target(target)
+
+    def set_target(self, target):
+        if target not in self.TARGETS:
+            raise ValueError("volume target must be auto, qobuz, amplifier or none")
+        self.target = target
+
+    @staticmethod
+    def _available(controller):
+        return controller is not None and controller.available()
+
+    @property
+    def selected(self):
+        if self.target == "none":
+            return None
+        if self.target == "auto":
+            # Prefer player volume when available; otherwise use the amplifier.
+            return next((self.controllers.get(name) for name in ("qobuz", "amplifier")
+                         if self._available(self.controllers.get(name))), None)
+        controller = self.controllers.get(self.target)
+        return controller if self._available(controller) else None
+
+    @property
+    def available(self):
+        return self.selected is not None
+
+    async def change(self, steps):
+        controller = self.selected
+        if controller is None:
+            return CommandResult(False, "Volume control is unavailable.")
+        if type(steps) is not int or steps == 0:
+            return CommandResult(False, "Volume change must be a non-zero integer.")
+        return await controller.change(steps)
