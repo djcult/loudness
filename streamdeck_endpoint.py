@@ -329,7 +329,7 @@ async def run_streamdeck(player, output=None, config_path=None):
         startup = hasattr(output, "show_startup")
         if startup:
             await native_call(output.show_startup)
-        log.info("Stream Deck now playing display ready (display only, target %.1f FPS)",
+        log.info("Stream Deck display and controls ready (target %.1f FPS)",
                  fps)
         timeout = aiohttp.ClientTimeout(total=8)
         async with aiohttp.ClientSession(timeout=timeout) as http, player.subscribe() as events:
