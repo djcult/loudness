@@ -84,6 +84,7 @@ class PlayerController:
         self._last = None
         self._commands = asyncio.Lock()
         self.volume = VolumeRouter(volume_controllers, volume_target)
+        self._applied_dsp_volume_steps = 0
 
     def get_state(self):
         active = self.manager.active
@@ -164,6 +165,21 @@ class PlayerController:
             finally:
                 self._publish()
 
+    async def sync_dsp_volume_adjustment(self):
+        """Move the selected volume backend to the active profile's step offset."""
+        dsp = self.manager.dsp
+        desired = dsp.active_volume_adjustment_steps if dsp is not None else 0
+        delta = desired - self._applied_dsp_volume_steps
+        if delta == 0:
+            return CommandResult(True)
+        try:
+            result = await self.volume.change(delta)
+        except Exception as exc:
+            return CommandResult(False, f"Volume adjustment failed ({type(exc).__name__}).")
+        if result.accepted:
+            self._applied_dsp_volume_steps = desired
+        return result
+
     async def set_dsp(self, enabled=None, profile=None):
         async with self._commands:
             dsp = self.manager.dsp
@@ -179,8 +195,12 @@ class PlayerController:
             if profile is not None:
                 dsp.selected = profile
             dsp.enabled = enabled
+            volume_result = await self.sync_dsp_volume_adjustment()
             self._publish()
-            return CommandResult(True, f"DSP: {dsp.active or 'off (bit-perfect bypass)'}")
+            message = f"DSP: {dsp.active or 'off (bit-perfect bypass)'}"
+            if not volume_result.accepted:
+                message += f" · volume adjustment unavailable ({self.volume.target})"
+            return CommandResult(True, message)
 
     async def toggle_dsp(self):
         return await self.set_dsp()
