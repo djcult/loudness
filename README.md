@@ -1,5 +1,8 @@
 # Loudness
 
+![LOUDNESS logo](assets/loudness.png)
+![FORK ME logo](assets/fork-me.png)
+
 Loudness is a native audio player for the Raspberry Pi. It brings Qobuz Connect,
 internet radio and, eventually, local music together through one PCM playback
 architecture. It aims to preserve the audio signal by default while allowing
