@@ -30,7 +30,7 @@ class Console:
                 return
             mode = next_display_mode(current) if line in ("display", "display toggle") else line.split(maxsplit=1)[1]
             if mode not in DISPLAY_MODES:
-                print("Use display [toggle|now_playing|spectrum_title|spectrum].")
+                print("Use display [toggle|now_playing|spectrum_title|spectrum|spectrum_colour].")
                 return
             self.player.display_mode = mode
             print(f"Display: {mode}")

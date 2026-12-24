@@ -132,7 +132,8 @@ class SpectrumTap:
 
 
 class ArtworkSpectrumRenderer:
-    def __init__(self, key_size, shading=80):
+    def __init__(self, key_size, shading=80, colours=None):
+        self.colours = colours
         self.key_size = key_size
         self.shading = shading / 100
         self.artwork = None
@@ -141,12 +142,16 @@ class ArtworkSpectrumRenderer:
         self.tiles = None
 
     def render(self, levels, artwork, elapsed=0):
+        if self.colours is not None:
+            artwork = None
         if self.original is None or artwork is not self.artwork:
             self.artwork = artwork
             size = canvas_size(self.key_size)
             canvas = (ImageOps.fit(artwork.convert("RGB"), size, Image.Resampling.LANCZOS)
                       if artwork is not None else Image.new("RGB", size, "#101010"))
-            self.original = slice_tiles(canvas, self.key_size)
+            self.original = (tuple(Image.new("RGB", self.key_size, self.colours[i % 5])
+                                   for i in range(15)) if self.colours is not None
+                             else slice_tiles(canvas, self.key_size))
             self.black = Image.new("RGB", self.key_size)
             self.previous = [-1] * 15
             self.tiles = list(self.original)

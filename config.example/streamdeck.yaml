@@ -14,7 +14,7 @@ track_text_outline_width: 2
 # Upper two rows: percentage of artwork brightness removed (0–100).
 background_shading_percent: 65
 
-# Initial display: now_playing, spectrum_title or spectrum.
+# Initial display: now_playing, spectrum_title, spectrum or spectrum_colour.
 display_mode: now_playing
 spectrum_fps: 40
 spectrum_shading_percent: 80
@@ -22,6 +22,8 @@ spectrum_attack_ms: 15
 spectrum_decay_ms: 100
 spectrum_floor_db: -60
 spectrum_ceiling_db: -12
+# Solid spectrum colours, from lowest to highest frequency band.
+spectrum_colours: ["#FF3030", "#FF9900", "#EEDD00", "#26DF70", "#329AFF"]
 
 # Volume buttons on the Stream Deck top row: auto, qobuz, amplifier or none.
 # auto prefers an available Qobuz volume controller, then an amplifier controller.

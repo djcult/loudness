@@ -17,7 +17,7 @@ log = logging.getLogger("loudness.streamdeck")
 MAX_ARTWORK_BYTES = 4_000_000
 MAX_ARTWORK_PIXELS = 16_000_000
 DEFAULT_FPS = 24
-DISPLAY_MODES = ("now_playing", "spectrum_title", "spectrum")
+DISPLAY_MODES = ("now_playing", "spectrum_title", "spectrum", "spectrum_colour")
 
 
 def next_display_mode(mode):
@@ -43,6 +43,7 @@ class StreamDeckSettings:
     spectrum_ceiling_db: float = -12
     volume_target: str = "auto"
     control_fade_seconds: float = 1.0
+    spectrum_colours: tuple = ("#FF3030", "#FF9900", "#EEDD00", "#26DF70", "#329AFF")
 
 
 def load_streamdeck_settings(path=None):
@@ -73,7 +74,11 @@ def load_streamdeck_settings(path=None):
 
     mode = data.get("display_mode", defaults.display_mode)
     if mode not in DISPLAY_MODES:
-        raise ValueError("display_mode must be now_playing, spectrum_title or spectrum")
+        raise ValueError("display_mode must be " + ", ".join(DISPLAY_MODES))
+    colours = data.get("spectrum_colours", defaults.spectrum_colours)
+    if (not isinstance(colours, (list, tuple)) or len(colours) != 5
+            or any(not isinstance(c, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", c) for c in colours)):
+        raise ValueError("spectrum_colours must contain five quoted #RRGGBB colours")
     volume_target = data.get("volume_target", defaults.volume_target)
     if volume_target not in ("auto", "qobuz", "amplifier", "none"):
         raise ValueError("volume_target must be auto, qobuz, amplifier or none")
@@ -95,6 +100,7 @@ def load_streamdeck_settings(path=None):
         number("spectrum_ceiling_db", -12, -29, 0),
         volume_target,
         number("control_fade_seconds", 1.0, 0, 10),
+        tuple(colours),
     )
 
 
@@ -252,7 +258,9 @@ class DeckOutput:
             background_shading_percent=settings.background_shading_percent)
         if mode != "now_playing":
             from artwork_spectrum import ArtworkSpectrumRenderer
-            self.spectrum_renderer = ArtworkSpectrumRenderer(self.key_size, settings.spectrum_shading_percent)
+            self.spectrum_renderer = ArtworkSpectrumRenderer(
+                self.key_size, settings.spectrum_shading_percent,
+                colours=settings.spectrum_colours if mode == "spectrum_colour" else None)
         self.previous_tiles = [None] * 15
         self._base_tiles = None
 
