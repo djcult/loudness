@@ -22,6 +22,7 @@ class Band:
 class Profile:
     preamp_db: float
     filters: tuple[Band, ...]
+    volume_adjustment_steps: int = 0
 
 
 def number(value, low, high, label):
@@ -41,6 +42,10 @@ class DspSettings:
     def active(self):
         return self.selected if self.enabled else None
 
+    @property
+    def active_volume_adjustment_steps(self):
+        return self.profiles[self.selected].volume_adjustment_steps if self.enabled else 0
+
 
 def load_dsp(path: Path):
     data = yaml.safe_load(path.read_text())
@@ -59,7 +64,10 @@ def load_dsp(path: Path):
                 number(band.get("slope", .5), .01, 1, "slope"),
                 number(band.get("q", 1), .01, 100, "q"),
             ))
-        profiles[name] = Profile(number(profile.get("preamp_db", 0), -60, 0, "preamp_db"), tuple(bands))
+        adjustment = profile.get("volume_adjustment_steps", 0)
+        if type(adjustment) is not int or not -50 <= adjustment <= 50:
+            raise ValueError("volume_adjustment_steps must be an integer between -50 and 50")
+        profiles[name] = Profile(number(profile.get("preamp_db", 0), -60, 0, "preamp_db"), tuple(bands), adjustment)
     selected = data["profile"]
     if selected not in profiles or not isinstance(data.get("enabled", False), bool):
         raise ValueError("Select an existing DSP profile and a boolean enabled value")
