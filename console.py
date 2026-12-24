@@ -35,12 +35,17 @@ def logging_command(line):
             return
         elif len(args) == 2 and args[0] == "qobuz":
             manager.set_qobuz_level(args[1])
+        elif len(args) == 2 and args[0] == "file":
+            manager.set_file_level(args[1])
         elif len(args) == 1:
             manager.set_console_level(args[0])
         else:
             raise ValueError("Invalid logging command")
-    except ValueError:
-        console_print("Use logs [on|off|debug|info|warning|error|qobuz <level>|tail [1–500]].")
+    except ValueError as exc:
+        if str(exc) == "Persistent diagnostic log unavailable.":
+            console_print(str(exc))
+            return
+        console_print("Use logs [on|off|debug|info|warning|error|qobuz <level>|file <level>|tail [1–500]].")
         return
     console_print(manager.status())
 

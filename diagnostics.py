@@ -255,6 +255,13 @@ class LogManager:
         self.enabled = True
         self._apply_levels()
 
+    def set_file_level(self, level):
+        level = parse_level(level)
+        if self.file is None:
+            raise ValueError("Persistent diagnostic log unavailable.")
+        self.file.setLevel(LEVELS[level])
+        self._apply_levels()
+
     def set_enabled(self, enabled):
         self.enabled = enabled
         self._apply_levels()
@@ -263,7 +270,7 @@ class LogManager:
         qobuz = self.loggers.get("qobuz_proxy", self.console_level)
         loudness = self.console_level if self.enabled else "OFF"
         qobuz = qobuz if self.enabled else "OFF"
-        file = (f"  Level:    {self.settings.file_level}\n"
+        file = (f"  Level:    {logging.getLevelName(self.file.level)}\n"
                 f"  Path:     {self.settings.path}" if self.file else "  Unavailable")
         return (f"Console:\n  Loudness: {loudness}\n  Qobuz:    {qobuz}\n"
                 f"File:\n{file}")

@@ -562,6 +562,7 @@ default. In an interactive session, type:
 | `logs debug` / `logs info` / `logs warning` / `logs error` | Set general live console verbosity |
 | `logs qobuz debug` | Enable Qobuz proxy debug messages independently |
 | `logs qobuz warning` | Restore quiet Qobuz output |
+| `logs file debug` / `logs file warning` | Change persistent logging for all components until restart |
 | `logs off` / `logs on` | Mute or restore live logging; command replies and file logging continue |
 | `logs tail` / `logs tail 100` | Display the last 30 or 100 lines of the current diagnostic file |
 

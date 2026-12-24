@@ -59,6 +59,33 @@ asyncio.run(exercise())
             self.assertNotIn("qobuz debug", stored)
             self.assertNotIn("\x1b", stored)
 
+    def test_live_file_level_changes_independently(self):
+        code = """
+import logging
+from pathlib import Path
+import sys
+from console import logging_command
+from diagnostics import LoggingSettings, configure_logging
+configure_logging(LoggingSettings(path=Path(sys.argv[1]), colour="never"))
+logging_command("logs off")
+logging_command("logs file debug")
+logging.getLogger("audio.player").debug("file audio marker")
+logging.getLogger("qobuz_proxy.playback").debug("file qobuz marker")
+logging_command("logs file warning")
+logging.getLogger("audio.player").debug("filtered marker")
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "diagnostics.log"
+            output = subprocess.check_output([sys.executable, "-c", code, str(path)], text=True)
+            self.assertIn("Level:    DEBUG", output)
+            self.assertIn("Level:    WARNING", output)
+            self.assertIn("Loudness: OFF", output)
+            stored = path.read_text()
+            for marker in ("file audio marker", "file qobuz marker"):
+                self.assertIn(marker, stored)
+                self.assertNotIn(marker, output)
+            self.assertNotIn("filtered marker", stored)
+
     def test_safe_formatter_redacts_known_upstream_secrets(self):
         from diagnostics import SafeFormatter
         formatter = SafeFormatter()
