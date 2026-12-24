@@ -237,8 +237,69 @@ def source_command_handler(sources):
         def __init__(self, *args, **kwargs):
             super().__init__(*args, **kwargs)
             self._stop_revision = 0
+            self._diagnostic_timer = None
+            self._diagnostic_previous = None
+            self._diagnostic_warning = None
+
+        def _cancel_diagnostic(self):
+            if self._diagnostic_timer is not None:
+                self._diagnostic_timer.cancel()
+                self._diagnostic_timer = None
+
+        def _observe_state(self, state, playing, generation, epoch):
+            # Observe wire intent only; never issue transport commands.
+            if not self._active:
+                return
+            if playing not in (1, 2, 3) and not state.HasField("currentQueueItem"):
+                return
+            self._cancel_diagnostic()
+            if state.HasField("currentQueueItem") and _is_sentinel(state.currentQueueItem):
+                self._diagnostic_previous = None
+                return
+            previous = self._diagnostic_previous
+            track = (str(state.currentQueueItem.trackId) if state.HasField("currentQueueItem")
+                     else previous[0] if previous else None)
+            position = state.currentPosition if state.HasField("currentPosition") else None
+            version = ((state.queueVersion.major, state.queueVersion.minor)
+                       if state.HasField("queueVersion") else None)
+            self._diagnostic_previous = (track, position, version)
+            if playing not in (2, 3):
+                return
+            if (playing == 3 and previous and track and track != previous[0]
+                    and version and previous[2] and version[0] != previous[2][0]
+                    and position and position == previous[1]):
+                log.warning("Qobuz suspicious paused queue transition: previous_track=%s "
+                            "track=%s previous_queue=%s queue=%s repeated_position=%sms",
+                            previous[0], track, previous[2], version, position)
+
+            def check():
+                self._diagnostic_timer = None
+                if (not self._active or self._generation != generation
+                        or sources.epoch != epoch or sources.active != "qobuz"):
+                    return
+                renderer = self.player.state
+                backend = self.player.backend
+                if not isinstance(backend, QobuzSource):
+                    return
+                audio = backend.local_state()[0].name
+                mismatch = ((playing == 3 and renderer == PlaybackState.STOPPED and track)
+                            or (playing == 2 and (renderer != PlaybackState.PLAYING
+                                                 or audio != "PLAYING")))
+                key = (playing, track, version, renderer, audio)
+                if mismatch and key != self._diagnostic_warning:
+                    self._diagnostic_warning = key
+                    log.warning("Qobuz state mismatch after 3s: requested=%s renderer=%s "
+                                "audio=%s track=%s queue=%s requested_position=%s",
+                                "PLAYING" if playing == 2 else "PAUSED",
+                                renderer.name, audio, track, version, position)
+                elif not mismatch:
+                    self._diagnostic_warning = None
+
+            self._diagnostic_timer = asyncio.get_running_loop().call_later(3, check)
 
         def note_disconnected(self):
+            self._cancel_diagnostic()
+            self._diagnostic_previous = self._diagnostic_warning = None
             super().note_disconnected()
             if sources.active in ("radio", "switching"):
                 # Upstream also uses this reset on connection establishment.
@@ -247,6 +308,8 @@ def source_command_handler(sources):
 
         def dispatch_message(self, msg_type, message):
             if msg_type == MSG_TYPE_SET_ACTIVE and message.HasField("srvrRndrSetActive"):
+                self._cancel_diagnostic()
+                self._diagnostic_previous = self._diagnostic_warning = None
                 task = super().dispatch_message(msg_type, message)
                 if sources.active in ("radio", "switching"):
                     log.debug("Qobuz renderer SET_ACTIVE: active=%s generation=%s source=%s",
@@ -263,6 +326,7 @@ def source_command_handler(sources):
             generation = self._generation
             mode = sources.active
             active = self._active
+            self._observe_state(state, playing, generation, epoch)
             if mode in ("radio", "switching"):
                 item = ("empty" if _is_sentinel(state.currentQueueItem) else "present"
                         ) if state.HasField("currentQueueItem") else "absent"
