@@ -12,6 +12,7 @@ from audio.dsp import DspOutput, load_dsp
 from sources import SourceManager, load_stations
 from player_control import PlayerController, QobuzMediaSource
 from console import Console, read_commands
+from console_output import console_print
 from infrared import IrAmplifierController, load_infrared_settings
 from diagnostics import active_logging
 
@@ -31,7 +32,7 @@ async def orchestrate(app, player, interactive=True, sources=None, streamdeck=Fa
             await endpoint.command(line)
         except Exception as exc:
             log.error("Source command failed (%s).", type(exc).__name__)
-            print("Command failed. Type logs tail for diagnostics.")
+            console_print("Command failed. Type logs tail for diagnostics.")
 
     console = asyncio.create_task(read_commands(command)) if interactive else None
     try:
@@ -121,7 +122,7 @@ async def run(args):
         log.warning("DSP volume adjustment unavailable (%s).", volume_target)
     log.info("DSP: %s", dsp.active or "off (bit-perfect bypass)")
     if sys.stdin.isatty():
-        print("Sources: qobuz, radio <preset>, radio, source, state. Type logs for logging status.")
+        console_print("Sources: qobuz, radio <preset>, radio, source, state. Type logs for logging status.")
     with loudness_factory(app, args.device, args.decoder, sources), install_dual_role():
         await orchestrate(app, player, interactive=sys.stdin.isatty(), sources=sources,
                           streamdeck=args.streamdeck, streamdeck_config=args.streamdeck_config)

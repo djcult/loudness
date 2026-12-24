@@ -1,6 +1,7 @@
 """Qobuz Connect controller protocol and queue mirror (no socket ownership)."""
 
 import asyncio
+from console_output import console_print
 import logging
 import re
 import uuid
@@ -50,12 +51,12 @@ class Controller:
 
     def show(self):
         if self.version is None:
-            print("Waiting for a queue snapshot.")
+            console_print("Waiting for a queue snapshot.")
             return
-        print(f"Queue {self.version.major}.{self.version.minor} · {len(self.rows)} tracks")
+        console_print(f"Queue {self.version.major}.{self.version.minor} · {len(self.rows)} tracks")
         for i, (item, track) in enumerate(self.rows, 1):
             marker = ">" if item == self.current else " "
-            print(f"{marker} {i:3}  item {item}  track {track}  {self.names.get(track, '')}")
+            console_print(f"{marker} {i:3}  item {item}  track {track}  {self.names.get(track, '')}")
 
     async def handle(self, msg):
         kind = msg.messageType
@@ -159,7 +160,7 @@ class Controller:
             if self.version is None:
                 return self.show()
             tracks = list(dict.fromkeys(track for _, track in self.rows[:30]))
-            print(f"Looking up titles for {len(tracks)} distinct tracks…")
+            console_print(f"Looking up titles for {len(tracks)} distinct tracks…")
             for track in tracks:
                 if track in self.names:
                     continue
@@ -170,10 +171,10 @@ class Controller:
                     self.names[track] = f"{artist} — {title}" if artist else title
                     self.tracks[track] = Track(str(track), title, artist)
                 else:
-                    print(f"No title returned for track {track}.")
-            print(f"Resolved {sum(t in self.names for t in tracks)}/{len(tracks)} titles.")
+                    console_print(f"No title returned for track {track}.")
+            console_print(f"Resolved {sum(t in self.names for t in tracks)}/{len(tracks)} titles.")
             return self.show()
-        print("Qobuz diagnostics: queue, titles, refresh.")
+        console_print("Qobuz diagnostics: queue, titles, refresh.")
 
     async def transport(self, action: Action, position_ms=None):
         if self.active is None or not self.joined.is_set():

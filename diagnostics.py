@@ -198,6 +198,12 @@ class ConsoleFilter(logging.Filter):
         return self.manager.enabled and record.levelno >= self.manager.console_threshold(record.name)
 
 
+def console_colour_enabled(policy, stream):
+    return policy == "always" or (policy == "auto"
+            and stream.isatty() and "NO_COLOR" not in os.environ
+            and os.environ.get("TERM") != "dumb")
+
+
 class LogManager:
     def __init__(self, settings, stream=None):
         self.settings = settings
@@ -206,9 +212,7 @@ class LogManager:
         self.loggers = dict(settings.loggers)
         self.enabled = True
         self.console = logging.StreamHandler(self.stream)
-        colour = settings.colour == "always" or (settings.colour == "auto"
-                 and self.stream.isatty() and "NO_COLOR" not in os.environ
-                 and os.environ.get("TERM") != "dumb")
+        colour = console_colour_enabled(settings.colour, self.stream)
         self.console.setFormatter(SafeFormatter(colour))
         self.console.addFilter(ConsoleFilter(self))
         self.file = None
