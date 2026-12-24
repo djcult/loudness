@@ -4,8 +4,12 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.util
+import errno
+import logging
 from dataclasses import dataclass
 from typing import Protocol
+
+log = logging.getLogger(__name__)
 
 
 class AlsaError(RuntimeError):
@@ -235,6 +239,8 @@ class AlsaPcm:
                 self._handle, ctypes.c_void_p(address), frames_total - frames_written
             )
             if rc < 0:
+                if rc == -errno.EPIPE:
+                    log.warning("ALSA playback underrun on %s", self.device)
                 recovered = lib.snd_pcm_recover(self._handle, int(rc), 1)
                 if recovered < 0:
                     raise AlsaError(
@@ -252,6 +258,8 @@ class AlsaPcm:
         delay = ctypes.c_long()
         rc = self._load().snd_pcm_delay(self._handle, ctypes.byref(delay))
         if rc < 0:
+            if rc == -errno.EPIPE:
+                log.warning("ALSA playback underrun on %s", self.device)
             recovered = self._load().snd_pcm_recover(self._handle, rc, 1)
             if recovered < 0:
                 return None

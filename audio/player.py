@@ -29,6 +29,7 @@ class PlayableResource:
     seekable: bool = True
     is_live: bool = False
     artwork_url: str = field(default="", repr=False)
+    buffer_seconds: float = 0
 
 
 class AudioPlayer:
@@ -125,7 +126,8 @@ class AudioPlayer:
             self.position_ms = offset_ms + max(0, frames - delay) * 1000 // rate
 
             # Avoid opening a signed stream minutes before it is needed.
-            if (self.decoder == "pyav" and self._next and self._warming is None
+            if (self.decoder == "pyav" and not resource.buffer_seconds
+                    and self._next and not self._next[0].buffer_seconds and self._warming is None
                     and (resource.duration_ms or 0) - self.position_ms <= 6000):
                 self._warming = asyncio.create_task(
                     self._prepare(self._next[0], output)
@@ -136,6 +138,21 @@ class AudioPlayer:
                 await FlacProcessDecoder().decode(
                     resource.uri, skip_ms=offset_ms, on_format=configure, on_pcm=consume
                 )
+            elif resource.buffer_seconds > 0:
+                from .buffer import buffered_blocks
+                from .pyav_decoder import decode
+
+                blocks = decode(resource.uri, offset_ms)
+                try:
+                    async with buffered_blocks(blocks, resource.buffer_seconds, _call) as buffered:
+                        async for fmt, data in buffered:
+                            if output is None:
+                                await configure(fmt)
+                                output = fmt
+                            await consume(data)
+                finally:
+                    self._discard_preview()
+                    await _call(blocks.close)
             else:
                 from .pyav_decoder import decode
 

@@ -7,6 +7,7 @@ stations:
     name: SomaFM Groove Salad
     url: https://hls.somafm.com/hls/groovesalad/FLAC/program.m3u8
     image_url: https://somafm.com/logos/400/groovesalad400.png
+    buffer_seconds: 10
   radiotrance:
     name: Radio Club 80 Trance
     url: https://stream.radioclub80.cl:8052/trance80.flac

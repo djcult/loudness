@@ -98,6 +98,21 @@ class SourcesTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(s.is_live and not s.seekable for s in stations.values()))
         self.assertTrue(all(s.artwork_url.startswith("https://") for s in stations.values()))
         self.assertNotEqual(stations["nts1"].uri, stations["nts2"].uri)
+        self.assertEqual(stations["salad"].buffer_seconds, 10)
+        self.assertTrue(all(s.buffer_seconds == 0 for key, s in stations.items() if key != "salad"))
+
+    def test_station_buffer_seconds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "radio.yaml"
+            base = "stations:\n  test:\n    name: Test\n    url: https://example.invalid/stream\n"
+            for extra, expected in (("", 0), ("    buffer_seconds: 0\n", 0),
+                                    ("    buffer_seconds: 2.5\n", 2.5)):
+                path.write_text(base + extra)
+                self.assertEqual(load_stations(path)["test"].buffer_seconds, expected)
+            for bad in ("-1", "61", "true", "null", "'10'", ".nan", ".inf"):
+                path.write_text(base + f"    buffer_seconds: {bad}\n")
+                with self.assertRaisesRegex(ValueError, "buffer_seconds"):
+                    load_stations(path)
 
     def test_optional_station_artwork(self):
         with tempfile.TemporaryDirectory() as tmp:

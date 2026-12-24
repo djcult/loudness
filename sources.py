@@ -32,8 +32,13 @@ def load_stations(path: Path):
                 (not image_url.startswith(("http://", "https://"))
                  or not urlsplit(image_url).hostname))):
             raise ValueError(f"Invalid HTTP(S) image_url for {key}")
+        buffer_seconds = station.get("buffer_seconds", 0)
+        if (type(buffer_seconds) not in (int, float)
+                or not 0 <= buffer_seconds <= 60):
+            raise ValueError(f"buffer_seconds for {key} must be a number from 0 to 60")
         resources[key] = PlayableResource(url, title=station["name"], seekable=False,
-                                          is_live=True, artwork_url=image_url)
+                                          is_live=True, artwork_url=image_url,
+                                          buffer_seconds=buffer_seconds)
     return resources
 
 

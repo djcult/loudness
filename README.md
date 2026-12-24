@@ -303,7 +303,7 @@ Restart the MVP to reload edited YAML.
 | File | Description |
 | --- | --- |
 | `config/alsa.yaml` ([example](config.example/alsa.yaml)) | Single Qobuz speaker, name, UUID, quality, ports and hardware output |
-| `config/radio.yaml` ([example](config.example/radio.yaml)) | Radio station IDs, names, stream URLs, optional image URLs and order |
+| `config/radio.yaml` ([example](config.example/radio.yaml)) | Radio station IDs, names, stream URLs, optional artwork/buffering and order |
 | `config/streamdeck.yaml` ([example](config.example/streamdeck.yaml)) | Display, spectrum and volume routing settings |
 | `config/dsp.yaml` ([example](config.example/dsp.yaml)) | DSP profiles, volume step offsets and enabled-by-default flag |
 | `config/infrared.yaml` ([example](config.example/infrared.yaml)) | Optional IR-Droid transmitter device and RC-5 volume codes |
@@ -418,6 +418,30 @@ Both NTS channels use the shared NTS logo; their stream URLs are from
 Logo sources: Audiophile.fm (Pure Lounge and Radio Club 80), SomaFM and LapFox
 Radio (official sites), radio.net (95bFM), TuneIn (ISEKOI), and Wikimedia Commons
 (NTS). Remote images may change or become unavailable.
+
+#### Optional radio buffering
+
+Radio presets can opt into a decoded PCM buffer with `buffer_seconds` (0–60
+seconds). For example, add this field under the existing `stations.salad` entry
+in your local `config/radio.yaml`:
+
+```yaml
+    buffer_seconds: 10
+```
+
+Groove Salad uses 10 seconds in the example because its HLS FLAC stream can
+stall while fetching segments. Playback waits for the buffer to fill (or the
+stream to end), then decoding and PCM output run concurrently. The buffer is
+bounded by the configured duration plus at most one decoder block; it does not
+resample, alter samples, insert silence or change DSP. If the buffer runs empty,
+Loudness logs starvation and resumes as soon as the next block arrives. ALSA
+underruns are logged separately. Pausing or changing sources discards the buffer.
+
+Omitting the field or setting it to zero keeps the original direct decoder-to-PCM
+path: no application FIFO, prebuffering or additional producer task. Qobuz and
+all other example radio presets use this direct path. Only the opt-in radio
+presets incur the extra startup/live latency and memory cost (about 1.8 MB for
+10 seconds of 44.1 kHz stereo 16-bit PCM).
 
 Existing local configuration is **not** overwritten by a Git pull or launcher.
 From the repository root, preview and then apply the optional migration:
