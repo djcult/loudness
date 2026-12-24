@@ -20,9 +20,10 @@ and read state from the same interface. Source adapters expose their own
 capabilities, queues and playback state. The source manager serialises source
 changes and grants one source ownership of the audio output at a time.
 
-A source supplies a playable resource and metadata. Its renderer decodes the
-resource, optionally applies DSP, then writes PCM to an audio backend. Sources
-and controllers use these boundaries without owning ALSA device details.
+A source supplies a playable resource and metadata. The playback renderer
+controls decoding and timing, optionally applies DSP, then writes PCM to an
+audio backend. Sources and controllers use these boundaries without owning
+hardware-specific device details.
 
 ```mermaid
 flowchart TD
