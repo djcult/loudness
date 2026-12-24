@@ -8,6 +8,7 @@ import re
 from pathlib import Path
 from io import BytesIO
 import logging
+from control_model import Status
 
 import aiohttp
 import yaml
@@ -40,6 +41,7 @@ class StreamDeckSettings:
     spectrum_decay_ms: float = 100
     spectrum_floor_db: float = -60
     spectrum_ceiling_db: float = -12
+    volume_target: str = "auto"
 
 
 def load_streamdeck_settings(path=None):
@@ -71,6 +73,9 @@ def load_streamdeck_settings(path=None):
     mode = data.get("display_mode", defaults.display_mode)
     if mode not in DISPLAY_MODES:
         raise ValueError("display_mode must be now_playing, spectrum_title or spectrum")
+    volume_target = data.get("volume_target", defaults.volume_target)
+    if volume_target not in ("auto", "qobuz", "amplifier", "none"):
+        raise ValueError("volume_target must be auto, qobuz, amplifier or none")
     return StreamDeckSettings(
         number("scroll_start_hold_seconds", defaults.scroll_start_hold_seconds, 0, 60),
         number("scroll_end_hold_seconds", defaults.scroll_end_hold_seconds, 0, 60),
@@ -87,6 +92,7 @@ def load_streamdeck_settings(path=None):
         number("spectrum_decay_ms", 100, 1, 2000),
         number("spectrum_floor_db", -60, -100, -30),
         number("spectrum_ceiling_db", -12, -29, 0),
+        volume_target,
     )
 
 
@@ -141,6 +147,10 @@ class DeckOutput:
         self.previous = [None] * 15
         self.previous_tiles = [None] * 15
         self.renderer = None
+        self.key_handler = None
+        self.pressed_controls = set()
+        self.playing = False
+        self.volume_available = False
 
     def open(self):
         from StreamDeck.DeviceManager import DeviceManager
@@ -159,6 +169,57 @@ class DeckOutput:
         self.set_mode(settings.display_mode)
         deck.reset()
         deck.set_brightness(50)
+        deck.set_key_callback(self._handle_key)
+
+    def set_key_handler(self, handler):
+        self.key_handler = handler
+
+    def _handle_key(self, deck, key, state):
+        handler = self.key_handler
+        if handler is not None:
+            handler(int(key), bool(state))
+
+    def set_controls_state(self, pressed, playing, volume_available):
+        self.pressed_controls = set(pressed)
+        self.playing = bool(playing)
+        self.volume_available = bool(volume_available)
+
+    def _overlay_controls(self, tiles):
+        if not self.pressed_controls:
+            return tiles
+        from PIL import Image, ImageDraw
+        result = list(tiles)
+        for key in self.pressed_controls:
+            if key not in (0, 1, 3, 4) or (key in (3, 4) and not self.volume_available):
+                continue
+            tile = result[key].convert("RGBA")
+            icon = Image.new("RGBA", tile.size, (0, 0, 0, 0))
+            draw = ImageDraw.Draw(icon)
+            w, h = tile.size
+            cx, cy = w // 2, h // 2
+            white = (255, 255, 255, 190)
+            shadow = (0, 0, 0, 145)
+            def line(points, width):
+                draw.line(points, fill=shadow, width=width + 3, joint="curve")
+                draw.line(points, fill=white, width=width, joint="curve")
+            if key == 0 and self.playing:
+                line([(cx - 8, cy - 13), (cx - 8, cy + 13)], 7)
+                line([(cx + 8, cy - 13), (cx + 8, cy + 13)], 7)
+            elif key == 0:
+                draw.polygon([(cx - 14, cy - 18), (cx - 14, cy + 14), (cx + 12, cy - 2)], fill=shadow)
+                draw.polygon([(cx - 17, cy - 20), (cx - 17, cy + 12), (cx + 9, cy - 4)], fill=white)
+            elif key == 1:
+                draw.polygon([(cx - 19, cy - 16), (cx - 19, cy + 12), (cx + 2, cy - 2)], fill=shadow)
+                draw.polygon([(cx - 22, cy - 18), (cx - 22, cy + 10), (cx - 1, cy - 4)], fill=white)
+                line([(cx + 11, cy - 15), (cx + 11, cy + 15)], 5)
+            else:
+                draw.polygon([(cx - 17, cy - 7), (cx - 8, cy - 7), (cx + 2, cy - 16),
+                              (cx + 2, cy + 16), (cx - 8, cy + 7), (cx - 17, cy + 7)], fill=white)
+                line([(cx + 9, cy), (cx + 19, cy)], 4)
+                if key == 4:
+                    line([(cx + 14, cy - 5), (cx + 14, cy + 5)], 4)
+            result[key] = Image.alpha_composite(tile, icon).convert("RGB")
+        return result
 
     def set_mode(self, mode):
         from now_playing import NowPlayingRenderer
@@ -201,7 +262,7 @@ class DeckOutput:
             if self.mode == "spectrum_title":
                 tiles = self.renderer.overlay_title(name, list(self.spectrum_renderer.tiles), elapsed)
 
-        self._send_tiles(tiles)
+        self._send_tiles(self._overlay_controls(tiles))
 
     def _send_tiles(self, tiles):
         if tiles is None:
@@ -238,6 +299,30 @@ async def run_streamdeck(player, output=None, config_path=None):
     try:
         settings = load_streamdeck_settings(config_path)
         output = output if output is not None else DeckOutput(settings)
+        if hasattr(player, "set_volume_target"):
+            player.set_volume_target(settings.volume_target)
+        pressed = set()
+        def key_event(key, down):
+            was_pressed = key in pressed
+            if down:
+                pressed.add(key)
+            else:
+                pressed.discard(key)
+            if down and not was_pressed and key in (0, 1, 3, 4):
+                async def command():
+                    try:
+                        if key == 0:
+                            current = player.get_state().active.status
+                            await (player.pause() if current is Status.PLAYING else player.play())
+                        elif key == 1:
+                            await player.next()
+                        elif key in (3, 4) and getattr(player, "volume_available", False):
+                            await player.change_volume(-1 if key == 3 else 1)
+                    except Exception as exc:
+                        log.warning("Stream Deck control failed (%s)", type(exc).__name__)
+                asyncio.create_task(command())
+        if hasattr(output, "set_key_handler"):
+            output.set_key_handler(lambda key, down: loop.call_soon_threadsafe(key_event, key, down))
         mode = settings.display_mode
         fps = settings.scroll_fps if mode == "now_playing" else settings.spectrum_fps
         await native_call(output.open)
@@ -290,6 +375,9 @@ async def run_streamdeck(player, output=None, config_path=None):
                     await asyncio.sleep(frame_delay(frame_started, loop.time(), fps))
                     continue
                 startup = False
+                if hasattr(output, "set_controls_state"):
+                    output.set_controls_state(pressed, player.get_state().active.status is Status.PLAYING,
+                                              getattr(player, "volume_available", False))
                 if mode != "now_playing":
                     tap = getattr(player, "spectrum", None)
                     levels = tap.levels() if tap else (0,) * 5
