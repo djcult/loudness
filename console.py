@@ -53,8 +53,14 @@ def logging_command(line):
 class Console:
     def __init__(self, player):
         self.player = player
+        self.progress = True
 
     async def command(self, line):
+        if line in ("progress", "progress on", "progress off"):
+            if line != "progress":
+                self.progress = line.endswith("on")
+            console_print(f"Progress: {'on' if self.progress else 'off'}")
+            return
         if line == "logs" or line.startswith("logs "):
             logging_command(line)
             return
@@ -119,14 +125,21 @@ class Console:
             try:
                 action = Action(line)
             except ValueError:
-                console_print("Commands: state, source, qobuz, radio, queue, play, pause, next, prev, seek <ms>, dsp, dsp <profile|off>, titles, refresh, session-check, display [mode], logs [options], quit.")
+                console_print("Commands: state, source, qobuz, radio, queue, play, pause, next, prev, seek <ms>, dsp, dsp <profile|off>, titles, refresh, session-check, display [mode], logs [options], progress [on|off], quit.")
                 return
             result = await self.player.execute(action)
         if result.message:
             console_print(result.message)
 
 
-async def read_commands(command):
+async def read_commands(command, endpoint=None):
+    if endpoint is not None and sys.stdin.isatty() and sys.stdout.isatty():
+        from terminal_ui import interactive_commands
+        return await interactive_commands(command, endpoint)
+    return await read_plain_commands(command)
+
+
+async def read_plain_commands(command):
     reader = asyncio.StreamReader()
     transport, _ = await asyncio.get_running_loop().connect_read_pipe(
         lambda: asyncio.StreamReaderProtocol(reader), sys.stdin)

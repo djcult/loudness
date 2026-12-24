@@ -34,7 +34,7 @@ async def orchestrate(app, player, interactive=True, sources=None, streamdeck=Fa
             log.error("Source command failed (%s).", type(exc).__name__)
             console_print("Command failed. Type logs tail for diagnostics.")
 
-    console = asyncio.create_task(read_commands(command)) if interactive else None
+    console = asyncio.create_task(read_commands(command, endpoint)) if interactive else None
     try:
         if console:
             done, _ = await asyncio.wait((renderer, console), return_when=asyncio.FIRST_COMPLETED)

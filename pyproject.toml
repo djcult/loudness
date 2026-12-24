@@ -9,5 +9,6 @@ dependencies = [
     "av==16.1.0",
     "streamdeck>=0.9",
     "pillow>=10",
+    "prompt-toolkit>=3.0.48,<4",
     "qobuz-proxy @ git+https://github.com/leolobato/qobuz-proxy.git@9d04c29dd658df045d231fbf3a05325af14713cf",
 ]
