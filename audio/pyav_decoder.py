@@ -79,6 +79,9 @@ def _options(scheme: str):
 def decode(uri: str, offset_ms: int):
     scheme = urlsplit(uri).scheme
     options = _options(scheme)
+    # HLS experiment: start behind the live edge and allow HTTP reuse/prefetch.
+    if scheme in ("http", "https") and urlsplit(uri).path.lower().endswith(".m3u8"):
+        options.update(http_persistent="1", http_multiple="1", live_start_index="-5")
     # Retry from the beginning only before emitting any audio. Some HTTP
     # servers do not implement byte ranges, even for otherwise seekable FLAC.
     emitted = False
