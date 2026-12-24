@@ -109,6 +109,14 @@ async def interactive_commands(command, endpoint):
                 cmd = line.strip().lower()
                 if cmd == "quit":
                     return True
+                if cmd == "clear":
+                    # The prompt has finished; clear the viewport directly.
+                    # Do not truncate persistent logs or terminal history.
+                    sys.stdout.flush()
+                    session.app.output.erase_screen()
+                    session.app.output.cursor_goto(0, 0)
+                    session.app.output.flush()
+                    continue
                 await command(cmd)
         finally:
             if manager:

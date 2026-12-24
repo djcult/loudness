@@ -33,6 +33,8 @@ def logging_command(line):
         elif args[0] == "tail" and len(args) <= 2:
             console_print(manager.tail(int(args[1]) if len(args) == 2 else 30))
             return
+        elif len(args) == 2 and args[0] == "loudness":
+            manager.set_console_level(args[1])
         elif len(args) == 2 and args[0] == "qobuz":
             manager.set_qobuz_level(args[1])
         elif len(args) == 2 and args[0] == "file":
@@ -45,7 +47,7 @@ def logging_command(line):
         if str(exc) == "Persistent diagnostic log unavailable.":
             console_print(str(exc))
             return
-        console_print("Use logs [on|off|debug|info|warning|error|qobuz <level>|file <level>|tail [1–500]].")
+        console_print("Use logs [on|off|debug|info|warning|error|loudness <level>|qobuz <level>|file <level>|tail [1–500]].")
         return
     console_print(manager.status())
 
@@ -125,7 +127,7 @@ class Console:
             try:
                 action = Action(line)
             except ValueError:
-                console_print("Commands: state, source, qobuz, radio, queue, play, pause, next, prev, seek <ms>, dsp, dsp <profile|off>, titles, refresh, session-check, display [mode], logs [options], progress [on|off], quit.")
+                console_print("Commands: state, source, qobuz, radio, queue, play, pause, next, prev, seek <ms>, dsp, dsp <profile|off>, titles, refresh, session-check, display [mode], logs [options], progress [on|off], clear, quit.")
                 return
             result = await self.player.execute(action)
         if result.message:

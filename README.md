@@ -670,3 +670,8 @@ During playback, the bottom-right Stream Deck key or `display` (or `display togg
 The Stream Deck startup splash uses `assets/loudness.png` on a black gap-aware canvas, without cropping, title overlay or spectrum shading. It remains until the first track or radio station snapshot. If the asset is missing, the startup canvas is black.
 
 The `spectrum_colour` mode uses solid column colours instead of artwork, with the same FFT levels, brightness mapping and timing. Set `spectrum_colours: ["#FF3030", "#FF9900", "#EEDD00", "#26DF70", "#329AFF"]` in `config/streamdeck.yaml` to customise the five bands (low to high). Existing configurations use these defaults.
+
+### Interactive console shortcuts
+
+- `logs loudness warning` is an alias for `logs warning` (general console threshold).
+- `clear` clears the visible terminal screen and redraws the prompt and playback timeline. Persistent diagnostic logs are not deleted.
