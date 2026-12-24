@@ -6,117 +6,123 @@ by default. Its modular architecture is designed to support multiple sources,
 controllers and audio backends. The current focus is ALSA output, Qobuz and
 internet radio sources, and Stream Deck control.
 
-**Development status:** working multi-source MVP. Qobuz playback, the shared-session
-controller, gapless playback and radio switching have been tried on the Pi.
-The console and a Stream Deck endpoint are available on the development branch.
-IR-Droid volume sending is optional; IR receiving, local music playback and
-external controller APIs remain future work. An internal
-unified player control/state interface is implemented.
+**Development status:** Qobuz playback and queue control, internet radio,
+gapless playback and the Stream Deck display have been exercised on the Pi.
+The console and Stream Deck are the current control surfaces. IR-Droid volume
+sending is optional. Local file browsing, IR receiving and a web/API controller
+remain future work.
 
 ## Architecture
 
-One Python process supervises the Qobuz renderer/controller session
-and local source selection. Qobuz Connect owns the cloud playback queue; Loudness
-owns its local audio output. Radio currently uses a local list of station presets.
+Loudness separates control, source selection and audio rendering. Control
+surfaces send source-independent intents through the internal `PlayerController`
+and read state from the same interface. Source adapters expose their own
+capabilities, queues and playback state. The source manager serialises source
+changes and grants one source ownership of the audio output at a time.
+
+A source supplies a playable resource and metadata. Its renderer decodes the
+resource, optionally applies DSP, then writes PCM to an audio backend. Sources
+and controllers use these boundaries without owning ALSA device details.
 
 ```mermaid
 flowchart TD
-    UI["Console (implemented)"] --> O["PlayerController"]
-    O --> QA["QobuzMediaSource"]
-    QA --> R["qobuz-proxy renderer + controller adapter"]
-    R <-->|"One WebSocket · both roles"| Cloud["Qobuz Connect"]
-    R --> Q["Qobuz source adapter"]
-    O --> Radio["RadioMediaSource"]
-    O --> S["Source manager"]
-    Q --> S["Source manager"]
-    Radio --> S
-    S --> P["AudioPlayer"]
+    C["Control surfaces"] --> PC["PlayerController"]
+    PC --> SM["Source manager"]
+    SM --> Q["Qobuz source adapter"]
+    SM --> R["Radio source adapter"]
+    Q --> PR["PlayableResource"]
+    R --> PR
+    PR --> AP["AudioPlayer / renderer"]
+    AP --> D["PyAV decoder"]
+    D --> DSP["Optional DSP"]
+    DSP --> B["Audio backend: ALSA"]
 ```
 
-The source manager controls access to one physical ALSA output. Qobuz and radio
-have their own decoder sessions and source state, with the shared playback
-implementation and DSP/output stage.
+The source manager currently arbitrates one physical ALSA output. Qobuz and
+radio have separate source state and playback sessions, but both reach the same
+PCM/DSP output stage. The boundaries are intended to let us add sources,
+control surfaces and backends without coupling them to one another.
+
+### Internal design principles
+
+| Boundary | Responsibility |
+| --- | --- |
+| Control surface | Convert a button, console command or future remote input into a source-independent player intent. |
+| Player control | Publish one current state and route supported commands to the selected source. |
+| Source adapter | Own source-specific state, capabilities, queues and resource selection. |
+| Source manager | Serialize handovers and ensure only one source owns playback output. |
+| Renderer and audio path | Decode a playable resource, preserve native format where possible, apply optional DSP and write PCM. |
+| Audio backend | Own hardware access and backend-specific format handling. ALSA is the current backend. |
+| Optional processing | Keep DSP bypassed by default; do not add gain or resampling to the bypass path. |
+
+### Qobuz Connect integration
+
+Loudness uses [qobuz-proxy](https://github.com/leolobato/qobuz-proxy) as a pinned
+dependency rather than reimplementing Qobuz authentication and Connect
+protocols. The dependency is pinned to commit
+`9d04c29dd658df045d231fbf3a05325af14713cf` (1.9.0) in
+[`pyproject.toml`](pyproject.toml). Loudness starts its `QobuzProxy`
+application in-process.
 
 ```mermaid
-flowchart LR
-    URI["PlayableResource (URI)"] --> D["PyAV decoder"]
-    D --> PCM["Native PCM"]
-    PCM --> EQ["Optional DSP (bypass by default)"]
-    EQ --> A["ALSA hw device (S32_LE)"]
+flowchart TD
+    QC["Qobuz Connect"] <-->|"One WebSocket"| P["qobuz-proxy"]
+    P --> QR["Renderer adapter"]
+    P --> CA["Controller adapter"]
+    QR --> LP["Loudness playback path"]
+    CA --> PC["PlayerController"]
+    PC --> QS["Qobuz source adapter"]
 ```
 
-### Design principles
+The two integrations have distinct jobs:
 
-| Principle | Consequence |
-| --- | --- |
-| Loudness owns the application | It starts and supervises upstream components as a Python library. Source policy, audio playback and DSP live in Loudness. |
-| Use qobuz-proxy as a dependency | Reuse its Connect renderer, authentication, discovery, metadata and protocol machinery. Maintain the integration boundary and pin the tested upstream version. |
-| Separate control from rendering | Logical renderer and controller roles share one Qobuz connection; observe the authoritative queue and request transport changes through the controller role. |
-| One resource boundary | Sources supply a URI, metadata and capabilities through `PlayableResource`. Decoding stays within the audio layer. |
-| Own the PCM pipeline | Use PyAV to decode and our own ALSA writer to control clocking, backpressure, exclusive device access and gapless handoff. |
-| Preserve the signal by default | Integer FLAC sample values are preserved exactly with DSP bypassed, using lossless left-alignment in S32_LE. Preserve native rate and channel count without software resampling or digital volume attenuation. |
-| DSP is optional and source-independent | Profiles apply after decoding and before ALSA. Fully disabled DSP forwards S32 samples unchanged and losslessly pads narrower samples without floating-point processing. |
-| Model source ownership explicitly | A single active source may play. Source switches release the previous decoder and ALSA access before starting another. |
-| Keep endpoints independent | The eventual Stream Deck, IR receiver and web UI should send common transport intents and consume player state through a consistent interface. |
-| Validate through small experiments | Establish live behaviour and test invariants before committing to a larger application structure. |
+- **Renderer path:** qobuz-proxy handles sign-in, discovery, Connect sessions,
+  quality negotiation, signed stream URL resolution and renewal, and listening
+  reports. Its backend adapter gives the resolved resource to Loudness's
+  playback path.
+- **Controller path:** Loudness registers a controller role alongside the
+  renderer in the initial join. It observes Qobuz's authoritative queue and
+  state, then sends transport requests through the controller role. Both roles
+  share one visible device, one WebSocket and one token; Qobuz remains
+  authoritative for its cloud queue.
+- **Lifecycle:** qobuz-proxy owns authentication and connection lifecycle,
+  including reconnect and token renewal. Loudness invalidates its queue mirror
+  on disconnect and does not replay stale commands after reconnect.
 
-### How we use qobuz-proxy
+The qobuz-proxy source is unmodified. The integration uses scoped runtime
+adapters around version-sensitive upstream internals, including backend
+creation, source takeover, the WebSocket manager and the join encoder. Those
+adapters are restored on shutdown. The pinned dependency and regression
+coverage make the integration points explicit; review them and rerun the suite
+before changing the pin.
 
-[Upstream qobuz-proxy](https://github.com/leolobato/qobuz-proxy) is pinned to
-commit `9d04c29dd658df045d231fbf3a05325af14713cf` (1.9.0) in
-[`pyproject.toml`](pyproject.toml). Loudness instantiates the upstream
-`QobuzProxy` application inside its own process.
+### Audio rendering and the ALSA backend
 
-- **Renderer:** upstream handles login, discovery, Connect sessions, quality
-  negotiation, streaming URL resolution and renewal, commands and listening
-  reports. The Loudness backend adapter receives the resolved resource and
-  delegates playback to our audio layer.
-- **Controller:** append a controller registration to the upstream initial renderer
-  join batch using the same advertised device information. Observe controller
-  responses on the renderer receive loop; send requests using the upstream
-  codec, message sequence and send lock. There is one visible device, one
-  WebSocket and one token. Qobuz remains authoritative for its queue and state.
-- **Lifecycle:** upstream handles authentication, activation, reconnect, token
-  renewal and shutdown. Each connection has a fresh queue mirror. Never replay
-  stale transport requests; hide the mirror on disconnect or logout. A rejected
-  controller join leaves upstream renderer dispatch enabled.
+Both Qobuz and radio use PyAV for decoding and Loudness's PCM/DSP output stage.
+The decoder is isolated in `audio/pyav_decoder.py`; it accepts resolved stream
+URLs now and can support files through the same boundary later. PyAV handles
+container parsing and codec decoding while Loudness controls sample flow,
+playback timing, seeking, source handover and gapless preparation.
 
+Native calls run in worker threads. Blocking ALSA writes provide backpressure
+before the next PCM block is decoded. Cancellation waits for an in-flight
+native call to finish before closing its handle. This keeps decoding and output
+under Loudness's control without making control surfaces responsible for audio
+device details.
 
-The dependency's source is unmodified. Version-sensitive integration points
-include a scoped runtime replacement of the speaker's backend factory, a
-scoped command-handler adapter for source takeover, a scoped WebSocket manager
-substitution and temporary join-encoder wrapper, and access to internal
-authentication, speaker and protocol attributes. The replacements are restored
-on exit. The upstream pin and regression tests make these integration points
-explicit. Review them and rerun tests before upgrading the pin.
+The current backend opens the ALSA hardware endpoint as S32_LE and keeps the
+source sample rate and channel count. With DSP bypassed, FLAC sample values are
+preserved: 16-bit PCM is left-aligned with 16 zero low bits; packed 24-bit PCM
+gets eight zero low bits; PyAV's already left-aligned 24-bit S32 samples pass
+through unchanged. No software mixer, resampling or normal volume adjustment
+is applied. Lossy codecs may need sample-format conversion. Playback position
+is estimated from frames written minus ALSA delay.
 
-### Why PyAV and our own ALSA playback?
-
-PyAV exposes FFmpeg decoding through Python and supports FLAC, MP3, Ogg and
-other formats through the same interface for HTTP streams and files. It handles
-container parsing, codec decoding and seeking, leaving Loudness in control of
-PCM samples. MPV was considered as an alternative player/decoder. Driving
-ALSA directly keeps the DSP, future spectrum taps, sample timing and source
-handover in our application.
-
-`audio/pyav_decoder.py` confines PyAV types to the decoder. Qobuz supplies a
-resolved URL, radio supplies a configured stream URL, and both use
-`audio/player.py`. Native calls run in worker threads. Blocking ALSA writes
-provide backpressure before the next PCM block is decoded. Cancellation waits
-for an in-flight native call to finish before closing its handle.
-
-For lossless FLAC in bypass, the audio path preserves the native samples.
-The integrated MVP always opens the ALSA hardware endpoint in S32_LE.
-16-bit PCM is left-aligned with 16 zero low bits, and packed 24-bit PCM with
-eight zero low bits. PyAV already left-aligns 24-bit FLAC in S32, so those
-bytes pass through unchanged. This preserves sample values exactly while
-allowing DSP to be toggled without reopening ALSA. The decoder log reports the input container, not the hardware output
-width. Lossy codecs may require sample format conversion.
-There is no software mixer, resampling or normal volume adjustment. Playback
-position is estimated from frames written minus ALSA delay.
-
-We retain the previous FLAC subprocess decoder solely as a reference and
-diagnostic option. PyAV is the default, and radio always uses PyAV.
+DSP is optional and source-independent. Profiles run after decoding and before
+ALSA. The bypass path forwards S32 bytes unchanged or losslessly pads narrower
+samples without importing NumPy/SciPy or running floating-point filters. We
+retain the previous FLAC subprocess decoder only as a reference and diagnostic
+option; PyAV is the default and radio always uses PyAV.
 
 ### Design decisions
 
@@ -131,26 +137,17 @@ diagnostic option. PyAV is the default, and radio always uses PyAV.
 
 ## Implementation and roadmap
 
-| Area | Current status |
+| Component | Current status |
 | --- | --- |
-| Qobuz renderer | Native playback, pause, seek, skip and signed URL renewal. Tested on the Pi. |
-| Qobuz controller | Full main queue visibility, live reorder synchronisation, track metadata and play/pause/next/previous. Tested with the official app. |
-| Integrated lifecycle | One launcher, identity, token and WebSocket; upstream reconnect and shutdown. Exercise integrated reconnect and account changes over time. |
-| Gapless | Compatible tracks share the open ALSA handle; live playback and byte comparisons validated. Continue testing unusual albums and queue edits. |
-| Radio | Eight configurable presets; selectable live source. Manual switching and initial automatic takeover tested. |
-| DSP | Native-rate shelf and peak filters, profile selection, preamp and live fades. Automated frequency-response and PCM tests passed; confirm Pi performance and listening behaviour. |
-| Local files | PyAV file decoding and seeking tested. A browsable local source, its own queue and controller are still to be implemented. |
-| Unified state and events | Internal Python facade, source adapters, capability-aware commands, immutable snapshots and latest-state subscriptions implemented. |
-| Control endpoints | Console, Stream Deck display and hidden transport controls implemented. Optional IR-Droid amplifier volume sending is integrated; IR receiving and web/API endpoints remain future work. |
-| Audio observers | Planned. Add non-blocking PCM observation for spectrum visualisation, without degrading the playback path. |
-| Deployment | Main branch and MVP launcher. Service configuration, packaging, long-running resilience and observability remain. |
-
-The internal control boundary allows hardware and UI endpoints to work
-consistently across sources. The optional IR-Droid transmitter is an amplifier
-volume backend; a future IR receiver will be a separate input controller. They
-can share hardware while remaining separate interfaces. The volume router chooses an available
-Qobuz or amplifier backend according to the configured target. Volume routing
-does not depend on the active playback source.
+| Control and state | Internal player facade, source adapters, capability-aware commands, immutable snapshots, and latest-state subscriptions are implemented. |
+| Qobuz source | Qobuz renderer and controller roles share one session. Main queue visibility, metadata, transport and reconnect handling are implemented and tested on the Pi. |
+| Internet radio | Eight configurable presets, artwork, selectable playback and initial Qobuz takeover are implemented. |
+| Renderer and playback | PyAV resource decoding, seeking and gapless handling are implemented; continue testing unusual formats and queue changes. |
+| Audio backend | ALSA S32_LE output is the current backend. Additional backends remain future work. |
+| DSP | Native-rate filters, profiles, live transitions and profile volume-step offsets are implemented. Confirm cost and adjustment behaviour on the Pi. |
+| Control surfaces | Console and Stream Deck display/transport are implemented. IR-Droid amplifier volume sending is optional; IR receiving and web/API control remain future work. |
+| Local files | PyAV file decoding and seeking work; browsing, a file queue and source adapter remain to be implemented. |
+| Deployment | MVP launcher is available. Service configuration, long-running resilience and observability remain. |
 
 ## Run the MVP
 
