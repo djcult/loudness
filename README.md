@@ -7,7 +7,7 @@ optional DSP and flexible control surfaces.
 
 **Development status:** working multi-source MVP. Qobuz playback, the shared-session
 controller, gapless playback and radio switching have been tried on the Pi.
-The console is the current control endpoint. A display-only Stream Deck endpoint
+The console is the current control endpoint. A Stream Deck endpoint
 is available on the development branch. Local music playback, infrared control
 and external controller APIs are future work. An internal
 unified player control/state interface is implemented.
