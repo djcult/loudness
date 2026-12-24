@@ -32,7 +32,7 @@ for arg in "$@"; do
         if [ ! -e "$streamdeck" ]; then
             cp config.example/streamdeck.yaml "$streamdeck"
         fi
-        exec uv run --extra streamdeck python main.py --config "$config" --radio "$radio" --dsp "$dsp" --streamdeck-config "$streamdeck" --decoder "${LOUDNESS_DECODER:-pyav}" "$@"
+        exec uv run python main.py --config "$config" --radio "$radio" --dsp "$dsp" --streamdeck-config "$streamdeck" --decoder "${LOUDNESS_DECODER:-pyav}" "$@"
     fi
 done
 exec uv run python main.py --config "$config" --radio "$radio" --dsp "$dsp" --decoder "${LOUDNESS_DECODER:-pyav}" "$@"

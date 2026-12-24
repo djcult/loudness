@@ -7,8 +7,7 @@ dependencies = [
     "numpy>=1.26",
     "scipy>=1.12",
     "av==16.1.0",
+    "streamdeck>=0.9",
+    "pillow>=10",
     "qobuz-proxy @ git+https://github.com/leolobato/qobuz-proxy.git@9d04c29dd658df045d231fbf3a05325af14713cf",
 ]
-
-[project.optional-dependencies]
-streamdeck = ["streamdeck>=0.9", "pillow>=10"]

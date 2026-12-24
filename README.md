@@ -200,7 +200,6 @@ sudo apt install libhidapi-libusb0 fonts-dejavu-core fonts-noto-cjk
 sh mvp.sh --quiet-qobuz --streamdeck
 ```
 
-The launcher installs the optional `streamdeck` extra only when requested.
 It reads the common PlayerController state subscription. Album artwork is
 cropped to fill the complete gap-aware 5×3 canvas; the bottom row is a dimmed
 strip with bold uppercase track title on the same virtual canvas (30-pixel
@@ -234,7 +233,7 @@ defaults automatically. The title colour is a quoted RGB hex code; a lighter
 shade can improve contrast on bright artwork.
 
 Automated tests use Pillow and a simulated device; run
-`uv run --extra streamdeck python -m unittest -v` to include the rendering tests.
+`uv run python -m unittest -v` to include the rendering tests.
 
 ### Configuration
 
