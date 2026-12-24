@@ -416,8 +416,12 @@ that profile applies its configured offset; disabling DSP means zero. Switching
 profiles applies only the difference: moving from +3 to −1 sends −4 steps, and
 turning DSP off from −1 sends +1. If no selected volume backend is available,
 DSP still changes and the command reports that the volume adjustment was not
-applied. The currently registered controller set is empty, so connect a Qobuz
-or amplifier volume backend before relying on this setting.
+applied. While DSP is active, controller availability changes trigger
+reconciliation: the old backend's offset is removed before the new backend gets
+the active profile's offset. If the old backend is unavailable, the new offset
+is held back to avoid double adjustment; it can be reconciled when the old
+backend is available again. The currently registered controller set is empty,
+so connect a Qobuz or amplifier volume backend before relying on this setting.
 
 ```yaml
 enabled: false
