@@ -61,14 +61,17 @@ class IrAmplifierController:
             stderr=asyncio.subprocess.PIPE,
         )
         try:
-            _, error = await asyncio.wait_for(process.communicate(), 3)
-        except asyncio.TimeoutError:
-            process.kill()
-            await process.wait()
-            raise RuntimeError("IR transmitter timed out")
-        if process.returncode:
-            detail = error.decode(errors="replace").strip()
-            raise RuntimeError(detail or "ir-ctl failed")
+            try:
+                _, error = await asyncio.wait_for(process.communicate(), 3)
+            except asyncio.TimeoutError as exc:
+                raise RuntimeError("IR transmitter timed out") from exc
+            if process.returncode:
+                detail = error.decode(errors="replace").strip()
+                raise RuntimeError(detail or "ir-ctl failed")
+        finally:
+            if process.returncode is None:
+                process.kill()
+                await process.wait()
 
     async def change(self, steps):
         if type(steps) is not int or steps == 0:
