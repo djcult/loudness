@@ -1,6 +1,7 @@
 """Pull one packed PCM block at a time. PyAV objects stay in this module."""
 
 import errno
+import logging
 import os
 import ssl
 from fractions import Fraction
@@ -11,6 +12,9 @@ import av
 
 from .decoder import DecoderError, UrlRejected
 from .pcm import PcmFormat
+
+
+log = logging.getLogger(__name__)
 
 
 def _source_info(codec):
@@ -115,6 +119,10 @@ def decode(uri: str, offset_ms: int):
                     yield block
                 if emitted or not seek:
                     return
+        except UnicodeDecodeError as exc:
+            log.error("PyAV %s %s Unicode decoding failed: encoding=%s bytes=%d:%d",
+                      av.__version__, stage, exc.encoding, exc.start, exc.end)
+            raise
         except (av.error.HTTPUnauthorizedError, av.error.HTTPForbiddenError):
             if emitted:
                 raise DecoderError("Stream access lost during playback") from None
