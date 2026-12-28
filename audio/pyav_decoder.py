@@ -108,7 +108,9 @@ def decode(uri: str, offset_ms: int):
     for seek in ((True, False) if offset_ms else (False,)):
         stage = "open"
         try:
-            with av.open(uri, timeout=(8, 3), options=options) as container:
+            # Metadata is advisory: malformed ICY text must not prevent PCM decoding.
+            with av.open(uri, timeout=(8, 3), options=options,
+                         metadata_errors="replace") as container:
                 if not container.streams.audio:
                     raise DecoderError("No audio stream")
                 stream = container.streams.audio[0]
