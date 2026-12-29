@@ -94,23 +94,38 @@ class SourceManager:
         resource = self.stations[station]
         self.radio_status = Status.LOADING
 
-        def started():
-            self.radio_status = Status.PLAYING
-            log.info("Radio playing: %s", resource.title)
-
         async def stream():
-            try:
-                await self.radio_player.play(resource, 0, started)
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:
-                phase = "startup" if self.radio_status == Status.LOADING else "playback"
-                self.radio_status = Status.ERROR
-                log.error("Radio failed: %s phase=%s (%s)", resource.title, phase,
-                          radio_error_detail(exc))
-            else:
-                self.radio_status = Status.STOPPED
-                log.info("Radio stream ended: %s", resource.title)
+            loop = asyncio.get_running_loop()
+            delay = 1
+            reconnecting = False
+            while True:
+                started_at = None
+
+                def started():
+                    nonlocal started_at
+                    started_at = loop.time()
+                    self.radio_status = Status.PLAYING
+                    log.info("Radio %s: %s", "reconnected" if reconnecting else "playing",
+                             resource.title)
+
+                try:
+                    await self.radio_player.play(resource, 0, started)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    phase = "startup" if started_at is None else "playback"
+                    log.error("Radio failed: %s phase=%s (%s)", resource.title, phase,
+                              radio_error_detail(exc))
+                else:
+                    log.warning("Radio stream ended unexpectedly: %s", resource.title)
+
+                if started_at is not None and loop.time() - started_at >= 30:
+                    delay = 1
+                self.radio_status = Status.RECONNECTING
+                log.warning("Radio reconnecting: %s in %ds", resource.title, delay)
+                await asyncio.sleep(delay)
+                delay = min(delay * 2, 30)
+                reconnecting = True
 
         self.radio_task = asyncio.create_task(stream())
 

@@ -48,6 +48,9 @@ def timeline(state, columns, colour=True, phase=0):
     }.get(status, ("■", "#aaaaaa"))
     track = state.track
     title = clean(" — ".join(filter(None, (track.artist, track.title)))) if track else ""
+    if status == "reconnecting":
+        return FormattedText([("fg:#ffbd45 bold" if colour else "",
+                               fit(f"◌ RECONNECTING · {title or state.source}", columns))])
     pos = max(0, state.position_ms or 0)
     duration = track.duration_ms if track else None
     known = duration is not None and duration > 0

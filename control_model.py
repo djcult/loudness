@@ -18,6 +18,7 @@ class Action(str, Enum):
 class Status(str, Enum):
     STOPPED = "stopped"
     LOADING = "loading"
+    RECONNECTING = "reconnecting"
     PLAYING = "playing"
     PAUSED = "paused"
     ERROR = "error"
