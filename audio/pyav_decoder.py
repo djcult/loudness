@@ -10,7 +10,6 @@ from urllib.parse import urlsplit
 
 import av
 
-from .bitrate import PacketBitrate
 from .decoder import DecoderError, UrlRejected
 from .pcm import PcmFormat
 
@@ -35,21 +34,7 @@ def _source_info(codec):
     return name, bits, codec.bit_rate or None
 
 
-def _measured_frames(container, stream, meter):
-    # Only live radio uses explicit demux. The same decoder produces the PCM.
-    for packet in container.demux(stream):
-        frames = packet.decode()
-        if packet.size:
-            seconds = (float(packet.duration * packet.time_base)
-                       if packet.duration and packet.time_base else 0.0)
-            if seconds <= 0:
-                seconds = sum(frame.samples / frame.sample_rate
-                              for frame in frames if frame.sample_rate)
-            meter.add(packet.size, seconds)
-        yield from frames
-
-
-def _blocks(container, stream, offset_ms, seek, measure_bitrate=False):
+def _blocks(container, stream, offset_ms, seek):
     rate = stream.codec_context.sample_rate
     target = offset_ms * rate // 1000
     skip = target
@@ -59,10 +44,7 @@ def _blocks(container, stream, offset_ms, seek, measure_bitrate=False):
 
     name, bits, bitrate = _source_info(stream.codec_context)
     converter = None
-    meter = PacketBitrate() if measure_bitrate else None
-    decoded = (_measured_frames(container, stream, meter) if meter is not None
-               else container.decode(stream))
-    for frame in decoded:
+    for frame in container.decode(stream):
         if seek:
             # A backwards seek returns a packet boundary. Trim in sample units.
             if frame.pts is None or not frame.time_base:
@@ -88,8 +70,7 @@ def _blocks(container, stream, offset_ms, seek, measure_bitrate=False):
         for pcm in frames:
             channels = pcm.layout.nb_channels
             fmt = PcmFormat(rate, channels, pcm.format.bits, source_codec=name,
-                            source_bits=bits, source_bitrate=bitrate,
-                            measured_bitrate=meter.bitrate if meter is not None else None)
+                            source_bits=bits, source_bitrate=bitrate)
             if skip >= pcm.samples:
                 skip -= pcm.samples
                 # Return control between discarded frames so a long forward
@@ -118,7 +99,7 @@ def _options(scheme: str):
     return options
 
 
-def decode(uri: str, offset_ms: int, *, measure_bitrate=False):
+def decode(uri: str, offset_ms: int):
     scheme = urlsplit(uri).scheme
     options = _options(scheme)
     # Retry from the beginning only before emitting any audio. Some HTTP
@@ -134,7 +115,7 @@ def decode(uri: str, offset_ms: int, *, measure_bitrate=False):
                     raise DecoderError("No audio stream")
                 stream = container.streams.audio[0]
                 stage = "seek" if seek else "decode"
-                for block in _blocks(container, stream, offset_ms, seek, measure_bitrate):
+                for block in _blocks(container, stream, offset_ms, seek):
                     stage = "decode"
                     emitted = emitted or bool(block[1])
                     yield block
