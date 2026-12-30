@@ -63,9 +63,10 @@ def load_stations(path: Path):
 
 
 class SourceManager:
-    def __init__(self, pcm, stations, stop_qobuz, renderer_session=lambda: None, dsp=None):
+    def __init__(self, pcm, stations, stop_qobuz, renderer_session=lambda: None, dsp=None, fm1=None):
         self.pcm = pcm
         self.dsp = dsp
+        self.fm1 = fm1
         self.stations = stations
         self.stop_qobuz = stop_qobuz
         self.renderer_session = renderer_session
@@ -136,11 +137,37 @@ class SourceManager:
             self.epoch += 1
             if self.active != "radio":
                 self.active = "switching"
+                if self.fm1 is not None:
+                    await self.fm1.stop()
                 await self.stop_qobuz()
                 self.active = "radio"
             log.info("Selected radio preset %s", station)
             await self._start_radio(station)
             return CommandResult(True, f"Selected radio preset {station}")
+
+    async def select_fm1(self):
+        if self.fm1 is None:
+            return CommandResult(False, "FM-1 not configured. Start with --fm1-config.")
+        async with self.lock:
+            self.epoch += 1
+            if self.active != "fm1":
+                self.active = "switching"
+                await self._stop_radio()
+                await self.stop_qobuz()
+                self.active = "fm1"
+            return await self.fm1.start()
+
+    async def fm1_transport(self, action):
+        async with self.lock:
+            if self.active != "fm1" or self.fm1 is None:
+                return CommandResult(False, "FM-1 is not selected")
+            if action is Action.PAUSE:
+                await self.fm1.stop()
+                self.fm1.status = Status.PAUSED
+                return CommandResult(True, "FM-1 stopped. Play reopens the live input.")
+            if action is Action.PLAY:
+                return await self.fm1.start()
+            return CommandResult(False, "FM-1 only supports play and pause")
 
     async def remote_play(self, epoch, session, valid):
         """Accept a fresh PLAYING instruction from the currently active renderer."""
@@ -156,14 +183,26 @@ class SourceManager:
                 return False
             if self.active == "qobuz":
                 return True
-            if self.active != "radio":
+            if self.active not in ("radio", "fm1"):
                 return False
-            was_playing = self.radio_task is not None and not self.radio_task.done()
-            await self._stop_radio()
+            previous = self.active
+            if previous == "radio":
+                was_playing = self.radio_task is not None and not self.radio_task.done()
+                await self._stop_radio()
+            else:
+                previous_status = self.fm1.status
+                was_playing = previous_status is Status.PLAYING
+                if self.fm1.process is not None:
+                    await self.fm1.stop()
             if not current():
                 log.debug("Qobuz takeover cancelled: renderer ownership or playback intent changed.")
                 if was_playing:
-                    await self._start_radio(self.station)
+                    if previous == "radio":
+                        await self._start_radio(self.station)
+                    else:
+                        await self.fm1.start()
+                elif previous == "fm1":
+                    self.fm1.status = previous_status
                 return False
             self.active = "qobuz"
             log.info("Qobuz Play received. Switched source to Qobuz.")
@@ -173,6 +212,8 @@ class SourceManager:
         async with self.lock:
             self.epoch += 1
             await self._stop_radio()
+            if self.fm1 is not None:
+                await self.fm1.stop()
             self.active = "qobuz"
             log.info("Selected Qobuz source")
             return CommandResult(True, "Qobuz selected. Start playback from the app or type play.")
@@ -182,6 +223,8 @@ class SourceManager:
             self.epoch += 1
             self.active = "stopped"
             await self._stop_radio()
+            if self.fm1 is not None:
+                await self.fm1.stop()
 
     async def radio_transport(self, action):
         async with self.lock:

@@ -10,6 +10,7 @@ from qobuz import QobuzSource, create_app, loudness_factory
 from audio.pcm import AlsaPcm
 from audio.dsp import DspOutput, load_dsp
 from sources import SourceManager, load_stations
+from fm1 import Fm1Loop, load_fm1
 from player_control import PlayerController, QobuzMediaSource
 from console import Console, read_commands
 from console_output import console_print
@@ -83,7 +84,9 @@ async def run(args):
                     await backend.stop()
 
     dsp = load_dsp(args.dsp)
-    output = AlsaPcm(args.device or app._config.speakers[0].audio_device)
+    device = args.device or app._config.speakers[0].audio_device
+    output = AlsaPcm(device)
+    fm1 = Fm1Loop(load_fm1(args.fm1_config), device) if args.fm1_config else None
     spectrum = None
     display_mode = None
     volume_target = "auto"
@@ -106,7 +109,7 @@ async def run(args):
                 return handler, handler._generation
         return None
 
-    sources = SourceManager(pcm, load_stations(args.radio), stop_qobuz, renderer_session, dsp)
+    sources = SourceManager(pcm, load_stations(args.radio), stop_qobuz, renderer_session, dsp, fm1)
     def backend():
         return next((speaker._backend for speaker in app._speakers
                      if isinstance(speaker._backend, QobuzSource)), None)
@@ -122,7 +125,8 @@ async def run(args):
         log.warning("DSP volume adjustment unavailable (%s).", volume_target)
     log.info("DSP: %s", dsp.active or "off (bit-perfect bypass)")
     if sys.stdin.isatty():
-        console_print("Sources: qobuz, radio <preset>, radio, source, state. Type logs for logging status.")
+        console_print("Sources: qobuz, radio <preset>, radio" + (", fm1" if fm1 else "")
+                      + ", source, state. Type logs for logging status.")
     with loudness_factory(app, args.device, args.decoder, sources), install_dual_role():
         await orchestrate(app, player, interactive=sys.stdin.isatty(), sources=sources,
                           streamdeck=args.streamdeck, streamdeck_config=args.streamdeck_config)
@@ -133,6 +137,7 @@ if __name__ == "__main__":
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--device")
     parser.add_argument("--radio", type=Path, default=Path("config.example/radio.yaml"))
+    parser.add_argument("--fm1-config", type=Path, help="Enable live FM-1 input via alsaloop")
     parser.add_argument("--dsp", type=Path, default=Path("config.example/dsp.yaml"))
     parser.add_argument("--infrared-config", type=Path, default=Path("config.example/infrared.yaml"),
                         help="Optional IR-Droid amplifier transmitter settings")

@@ -301,7 +301,7 @@ def source_command_handler(sources):
             self._cancel_diagnostic()
             self._diagnostic_previous = self._diagnostic_warning = None
             super().note_disconnected()
-            if sources.active in ("radio", "switching"):
+            if sources.active in ("radio", "fm1", "switching"):
                 # Upstream also uses this reset on connection establishment.
                 log.debug("Qobuz renderer ownership reset: source=%s generation=%s",
                          sources.active, self._generation)
@@ -311,7 +311,7 @@ def source_command_handler(sources):
                 self._cancel_diagnostic()
                 self._diagnostic_previous = self._diagnostic_warning = None
                 task = super().dispatch_message(msg_type, message)
-                if sources.active in ("radio", "switching"):
+                if sources.active in ("radio", "fm1", "switching"):
                     log.debug("Qobuz renderer SET_ACTIVE: active=%s generation=%s source=%s",
                              self._active, self._generation, sources.active)
                 return task
@@ -327,7 +327,7 @@ def source_command_handler(sources):
             mode = sources.active
             active = self._active
             self._observe_state(state, playing, generation, epoch)
-            if mode in ("radio", "switching"):
+            if mode in ("radio", "fm1", "switching"):
                 item = ("empty" if _is_sentinel(state.currentQueueItem) else "present"
                         ) if state.HasField("currentQueueItem") else "absent"
                 intent = {1: "STOPPED", 2: "PLAYING", 3: "PAUSED", None: "unspecified"}.get(playing, playing)
@@ -343,10 +343,10 @@ def source_command_handler(sources):
 
             async def dispatch():
                 if sources.epoch != epoch:
-                    if mode in ("radio", "switching") and playing == 2:
+                    if mode in ("radio", "fm1", "switching") and playing == 2:
                         log.debug("Qobuz takeover ignored: source epoch changed.")
                     return
-                if mode == "radio" and playing == 2:
+                if mode in ("radio", "fm1") and playing == 2:
                     if not active:
                         log.debug("Qobuz takeover ignored: Loudness renderer is inactive.")
                         return

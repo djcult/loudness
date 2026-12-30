@@ -374,8 +374,9 @@ qobuz-proxy. Use a clean shell without unrelated production overrides.
 | `state` | Show playback state, position, decoded PCM format and capabilities |
 | `radio` | List presets |
 | `radio lounge` | Switch to a radio preset |
-| `qobuz` | Stop radio and re-enable Qobuz playback |
-| `play` / `pause` | Play/pause the active source (radio pause stops the stream; play reopens it) |
+| `fm1` | Select live FM-1 USB audio (when configured) |
+| `qobuz` | Stop the current live source and re-enable Qobuz playback |
+| `play` / `pause` | Play/pause the active source (radio/FM-1 pause stops the live stream; play reopens it) |
 | `next` / `prev` | Navigate the Qobuz queue or cycle radio presets |
 | `queue` | Display the active source queue (Qobuz tracks or radio presets) |
 | `qobuz queue` | Inspect Qobuz queue when the shared session remains connected |
@@ -395,6 +396,45 @@ The facade requires a confirmed locally active Loudness renderer before sending
 Qobuz transport, rechecking ownership under the upstream send lock.
 Confirm the configured renderer (default LOUDNESS) is selected in the Qobuz app; selection changes are
 asynchronous.
+
+### Experimental live FM-1 USB input
+
+FM-1 is optional and uses the Raspberry Pi's existing `alsaloop` utility rather
+than the Python PCM/DSP pipeline. Install `alsa-utils` if not already installed.
+Stop any manual alsaloop session and the running Loudness instance first.
+
+```sh
+mkdir -p config
+cp -n config.example/fm1.yaml config/fm1.yaml
+arecord -l
+```
+
+Edit `config/fm1.yaml` to match your known-working alsaloop capture device,
+sample rate, channels, PCM format and latency. The example is stereo 16-bit
+44.1 kHz at 20 ms; `hw:FM1,0` is a placeholder and must match the actual
+ALSA card name. The playback device is always the same one configured for
+Loudness (or overridden via `--device`).
+
+```sh
+sh mvp.sh --streamdeck --fm1-config config/fm1.yaml
+```
+
+Type `fm1` to start the live input. `pause` stops alsaloop; `play` restarts it.
+`radio lounge`, `qobuz`, a fresh Qobuz Play instruction, or quitting the
+application stops and reaps the alsaloop child before another source uses ALSA.
+The console and Stream Deck show FM-1 as live input, with play/pause but no queue
+or seek. If the child exits, the source reports an error; inspect `logs tail`
+and type `play` to retry. No automatic restart is attempted.
+
+The data path is USB capture → alsaloop → configured ALSA DAC. It bypasses
+Loudness's DSP, clipping monitor and spectrum tap. The configured DSP profile
+is retained for Qobuz/radio; FM-1 does not adjust the amplifier gain or undo
+any existing hardware volume adjustment. Stream Deck amplifier volume
+controls remain available. The reported PCM settings are the requested
+configuration, not independently measured hardware negotiation. Separate
+capture/playback clocks may require alsaloop's own synchronisation.
+Qobuz and radio paths and startup behaviour are unchanged when the
+optional flag is omitted.
 
 ### Radio and source switching
 

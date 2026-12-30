@@ -99,11 +99,16 @@ class Console:
             await self.player.qobuz_diagnostic(line)
             return
         if line == "dsp":
+            if state.active.source == "fm1":
+                console_print("DSP: bypassed by FM-1 (configured profile retained).")
+                return
             console_print(f"DSP: {state.dsp_profile if state.dsp_enabled else 'off (bit-perfect bypass)'}"
                   f" · profiles: {', '.join(state.dsp_profiles)}")
             return
         if line == "qobuz":
             result = await self.player.select_source("qobuz")
+        elif line == "fm1":
+            result = await self.player.select_source("fm1")
         elif line.startswith("radio "):
             result = await self.player.select_source("radio", line.split(maxsplit=1)[1])
         elif line.startswith("dsp "):
@@ -127,7 +132,7 @@ class Console:
             try:
                 action = Action(line)
             except ValueError:
-                console_print("Commands: state, source, qobuz, radio, queue, play, pause, next, prev, seek <ms>, dsp, dsp <profile|off>, titles, refresh, session-check, display [mode], logs [options], progress [on|off], clear, quit.")
+                console_print("Commands: state, source, qobuz, radio, fm1, queue, play, pause, next, prev, seek <ms>, dsp, dsp <profile|off>, titles, refresh, session-check, display [mode], logs [options], progress [on|off], clear, quit.")
                 return
             result = await self.player.execute(action)
         if result.message:

@@ -75,6 +75,25 @@ class RadioMediaSource:
         return await self.manager.radio_transport(action)
 
 
+class Fm1MediaSource:
+    def __init__(self, manager):
+        self.manager = manager
+
+    def snapshot(self):
+        loop = self.manager.fm1
+        return SourceState("fm1", loop.status, frozenset({Action.PLAY, Action.PAUSE}),
+                           True, Track("fm1", "FM-1 · Live USB input"), None,
+                           loop.settings.audio_format if loop.status is Status.PLAYING else None)
+
+    async def select(self, preset=None):
+        if preset is not None:
+            return CommandResult(False, "FM-1 does not use presets.")
+        return await self.manager.select_fm1()
+
+    async def execute(self, action, position_ms=None):
+        return await self.manager.fm1_transport(action)
+
+
 class PlayerController:
     """One in-process API for any endpoint. A command addresses the selected source."""
 
@@ -83,6 +102,8 @@ class PlayerController:
         self.sources: dict[str, MediaSource] = {
             "qobuz": qobuz, "radio": RadioMediaSource(manager)
         }
+        if manager.fm1 is not None:
+            self.sources["fm1"] = Fm1MediaSource(manager)
         self._qobuz = qobuz
         self._subscribers = set()
         self._last = None
@@ -99,7 +120,7 @@ class PlayerController:
                     SourceState(active, Status.SWITCHING if active == "switching" else Status.STOPPED))
         dsp = self.manager.dsp
         return PlayerState(snapshot, tuple(self.sources), dsp.selected if dsp else None,
-                           dsp.enabled if dsp else False, tuple(dsp.profiles) if dsp else ())
+                           dsp.enabled if dsp and active != "fm1" else False, tuple(dsp.profiles) if dsp else ())
 
     def source_state(self, source):
         return self.sources[source].snapshot()
@@ -174,6 +195,8 @@ class PlayerController:
             try:
                 adapter = self.sources.get(source)
                 if adapter is None:
+                    if source == "fm1":
+                        return CommandResult(False, "FM-1 not configured. Start with --fm1-config.")
                     return CommandResult(False, "Unknown source.")
                 return await adapter.select(preset)
             finally:
@@ -220,6 +243,8 @@ class PlayerController:
     async def set_dsp(self, enabled=None, profile=None):
         async with self._commands:
             dsp = self.manager.dsp
+            if self.manager.active == "fm1":
+                return CommandResult(False, "FM-1 bypasses DSP. Switch to Qobuz or radio to change the profile.")
             if dsp is None:
                 return CommandResult(False, "DSP unavailable.")
             if profile is not None and profile not in dsp.profiles:
