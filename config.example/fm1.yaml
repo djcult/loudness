@@ -1,7 +1,0 @@
-# Replace with the working USB capture device from arecord -l / alsaloop -C.
-capture_device: "hw:FM1,0"
-sample_rate: 44100
-channels: 2
-format: S16_LE
-latency_us: 20000
-# Playback uses the existing --device / ALSA speaker audio_device.

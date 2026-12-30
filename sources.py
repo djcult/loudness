@@ -63,10 +63,11 @@ def load_stations(path: Path):
 
 
 class SourceManager:
-    def __init__(self, pcm, stations, stop_qobuz, renderer_session=lambda: None, dsp=None, fm1=None):
+    def __init__(self, pcm, stations, stop_qobuz, renderer_session=lambda: None, dsp=None, capture_devices=None):
         self.pcm = pcm
         self.dsp = dsp
-        self.fm1 = fm1
+        self.capture_devices = dict(capture_devices or {})
+        self.capture_id = None
         self.stations = stations
         self.stop_qobuz = stop_qobuz
         self.renderer_session = renderer_session
@@ -137,37 +138,46 @@ class SourceManager:
             self.epoch += 1
             if self.active != "radio":
                 self.active = "switching"
-                if self.fm1 is not None:
-                    await self.fm1.stop()
+                await self._stop_capture()
                 await self.stop_qobuz()
                 self.active = "radio"
             log.info("Selected radio preset %s", station)
             await self._start_radio(station)
             return CommandResult(True, f"Selected radio preset {station}")
 
-    async def select_fm1(self):
-        if self.fm1 is None:
-            return CommandResult(False, "FM-1 not configured. Start with --fm1-config.")
+    @property
+    def capture(self):
+        return self.capture_devices.get(self.capture_id)
+
+    async def _stop_capture(self):
+        if self.capture is not None:
+            await self.capture.stop()
+
+    async def select_capture(self, device):
+        if device not in self.capture_devices:
+            return CommandResult(False, "Unknown capture device. Type capture for the device list.")
         async with self.lock:
             self.epoch += 1
-            if self.active != "fm1":
+            if self.active != "capture" or self.capture_id != device:
                 self.active = "switching"
+                await self._stop_capture()
                 await self._stop_radio()
                 await self.stop_qobuz()
-                self.active = "fm1"
-            return await self.fm1.start()
+                self.capture_id = device
+                self.active = "capture"
+            return await self.capture.start()
 
-    async def fm1_transport(self, action):
+    async def capture_transport(self, action):
         async with self.lock:
-            if self.active != "fm1" or self.fm1 is None:
-                return CommandResult(False, "FM-1 is not selected")
+            if self.active != "capture" or self.capture is None:
+                return CommandResult(False, "Capture is not selected")
             if action is Action.PAUSE:
-                await self.fm1.stop()
-                self.fm1.status = Status.PAUSED
-                return CommandResult(True, "FM-1 stopped. Play reopens the live input.")
+                await self._stop_capture()
+                self.capture.status = Status.PAUSED
+                return CommandResult(True, "Capture stopped. Play reopens the live input.")
             if action is Action.PLAY:
-                return await self.fm1.start()
-            return CommandResult(False, "FM-1 only supports play and pause")
+                return await self.capture.start()
+            return CommandResult(False, "Capture only supports play and pause")
 
     async def remote_play(self, epoch, session, valid):
         """Accept a fresh PLAYING instruction from the currently active renderer."""
@@ -183,26 +193,26 @@ class SourceManager:
                 return False
             if self.active == "qobuz":
                 return True
-            if self.active not in ("radio", "fm1"):
+            if self.active not in ("radio", "capture"):
                 return False
             previous = self.active
             if previous == "radio":
                 was_playing = self.radio_task is not None and not self.radio_task.done()
                 await self._stop_radio()
             else:
-                previous_status = self.fm1.status
+                previous_status = self.capture.status
                 was_playing = previous_status is Status.PLAYING
-                if self.fm1.process is not None:
-                    await self.fm1.stop()
+                if self.capture.process is not None:
+                    await self.capture.stop()
             if not current():
                 log.debug("Qobuz takeover cancelled: renderer ownership or playback intent changed.")
                 if was_playing:
                     if previous == "radio":
                         await self._start_radio(self.station)
                     else:
-                        await self.fm1.start()
-                elif previous == "fm1":
-                    self.fm1.status = previous_status
+                        await self.capture.start()
+                elif previous == "capture":
+                    self.capture.status = previous_status
                 return False
             self.active = "qobuz"
             log.info("Qobuz Play received. Switched source to Qobuz.")
@@ -212,8 +222,7 @@ class SourceManager:
         async with self.lock:
             self.epoch += 1
             await self._stop_radio()
-            if self.fm1 is not None:
-                await self.fm1.stop()
+            await self._stop_capture()
             self.active = "qobuz"
             log.info("Selected Qobuz source")
             return CommandResult(True, "Qobuz selected. Start playback from the app or type play.")
@@ -223,8 +232,7 @@ class SourceManager:
             self.epoch += 1
             self.active = "stopped"
             await self._stop_radio()
-            if self.fm1 is not None:
-                await self.fm1.stop()
+            await self._stop_capture()
 
     async def radio_transport(self, action):
         async with self.lock:

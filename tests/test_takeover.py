@@ -46,7 +46,7 @@ class TakeoverTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.manager.radio_task)
         self.handler.handle_message.assert_awaited_with(41, msg, self.handler._generation)
 
-    async def test_fm1_takeover_releases_alsaloop_before_dispatch(self):
+    async def test_capture_takeover_releases_alsaloop_before_dispatch(self):
         fm1 = Mock(status=Status.STOPPED, process=None)
         async def start():
             fm1.status = Status.PLAYING
@@ -57,13 +57,13 @@ class TakeoverTest(unittest.IsolatedAsyncioTestCase):
             fm1.process = None
         fm1.start = AsyncMock(side_effect=start)
         fm1.stop = AsyncMock(side_effect=stop)
-        self.manager.fm1 = fm1
-        await self.manager.select_fm1()
+        self.manager.capture_devices["fm1"] = fm1
+        await self.manager.select_capture("fm1")
         await self.handler.dispatch_message(41, state(3))
-        self.assertEqual(self.manager.active, "fm1")
+        self.assertEqual(self.manager.active, "capture")
         self.assertIsNotNone(fm1.process)
         await self.handler.dispatch_message(41, state(2, 0xffffffff))
-        self.assertEqual(self.manager.active, "fm1")
+        self.assertEqual(self.manager.active, "capture")
 
         async def handle(*args):
             self.assertIsNone(fm1.process)

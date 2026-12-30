@@ -1,0 +1,10 @@
+# Copy to config/capture.yaml to enable these named live capture inputs.
+devices:
+  fm1:
+    name: "OFFWORLD FM-1"
+    capture_device: "hw:FM1,0"
+    sample_rate: 44100
+    channels: 2
+    format: S16_LE
+    latency_us: 20000
+    gain_db: 0.0

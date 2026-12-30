@@ -57,7 +57,7 @@ def timeline(state, columns, colour=True, phase=0):
     if known:
         pos = min(pos, duration)
     left = f"{symbol} {clock(pos)}"
-    right = f" −{clock(duration - pos)}" if known else " LIVE" if state.source in ("radio", "fm1") else ""
+    right = f" −{clock(duration - pos)}" if known else " LIVE" if state.source in ("radio", "capture") else ""
     if not track or status not in ("playing", "paused", "loading"):
         return FormattedText([("", fit(f"{symbol} {state.source} · {status}", columns))])
     width = max(0, min(48, columns - get_cwidth(left + right) - 3))

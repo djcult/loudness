@@ -4,7 +4,7 @@
 Loudness is a lightweight audio player intended to preserve audio bit-perfectly
 by default. Its modular architecture is designed to support multiple sources,
 controllers and audio backends. The current focus is ALSA output, Qobuz and
-internet radio sources, and Stream Deck control.
+internet radio sources, experimental live ALSA capture, and Stream Deck control.
 
 **Development status:** Qobuz playback and queue control, internet radio,
 gapless playback and the Stream Deck display have been exercised on the Pi.
@@ -20,7 +20,7 @@ and read state from the same interface. Source adapters expose their own
 capabilities, queues and playback state. The source manager serialises source
 changes and grants one source ownership of the audio output at a time.
 
-A source supplies a playable resource and metadata. The playback renderer
+A Qobuz or radio source supplies a playable resource and metadata. The playback renderer
 controls decoding and timing, optionally applies DSP, then writes PCM to an
 audio backend. Sources and controllers use these boundaries without owning
 hardware-specific device details.
@@ -31,6 +31,10 @@ flowchart TD
     PC --> SM["Source manager"]
     SM --> Q["Qobuz source adapter"]
     SM --> R["Radio source adapter"]
+    SM --> L["Named capture source"]
+    L --> LOOP["alsaloop"]
+    LOOP --> G["Optional ALSA softvol"]
+    G --> B
     Q --> PR["PlayableResource"]
     R --> PR
     PR --> AP["AudioPlayer / renderer"]
@@ -41,7 +45,8 @@ flowchart TD
 
 The source manager currently arbitrates one physical ALSA output. Qobuz and
 radio have separate source state and playback sessions, but both reach the same
-PCM/DSP output stage. The boundaries are intended to let us add sources,
+PCM/DSP output stage. Capture owns a managed alsaloop subprocess instead,
+with optional ALSA softvol gain. The boundaries are intended to let us add sources,
 control surfaces and backends without coupling them to one another.
 
 ### Internal design principles
@@ -143,6 +148,7 @@ option; PyAV is the default and radio always uses PyAV.
 | Control and state | Internal player facade, source adapters, capability-aware commands, immutable snapshots, and latest-state subscriptions are implemented. |
 | Qobuz source | Qobuz renderer and controller roles share one session. Main queue visibility, metadata, transport and reconnect handling are implemented and tested on the Pi. |
 | Internet radio | Eight configurable presets, artwork, selectable playback and initial Qobuz takeover are implemented. |
+| Live capture | Named ALSA inputs, exclusive alsaloop ownership and optional softvol gain; hardware validation pending. |
 | Renderer and playback | PyAV resource decoding, seeking and gapless handling are implemented; continue testing unusual formats and queue changes. |
 | Audio backend | ALSA S32_LE output is the current backend. Additional backends remain future work. |
 | DSP | Native-rate filters, profiles, live transitions and profile volume-step offsets are implemented. Confirm cost and adjustment behaviour on the Pi. |
@@ -305,6 +311,7 @@ Restart the MVP to reload edited YAML.
 | --- | --- |
 | `config/alsa.yaml` ([example](config.example/alsa.yaml)) | Single Qobuz speaker, name, UUID, quality, ports and hardware output |
 | `config/radio.yaml` ([example](config.example/radio.yaml)) | Radio station IDs, names, stream URLs, optional artwork/buffering and order |
+| `config/capture.yaml` ([example](config.example/capture.yaml)) | Optional named ALSA live inputs and per-device digital gain |
 | `config/streamdeck.yaml` ([example](config.example/streamdeck.yaml)) | Display, spectrum and volume routing settings |
 | `config/dsp.yaml` ([example](config.example/dsp.yaml)) | DSP profiles, volume step offsets and enabled-by-default flag |
 | `config/infrared.yaml` ([example](config.example/infrared.yaml)) | Optional IR-Droid transmitter device and RC-5 volume codes |
@@ -374,9 +381,10 @@ qobuz-proxy. Use a clean shell without unrelated production overrides.
 | `state` | Show playback state, position, decoded PCM format and capabilities |
 | `radio` | List presets |
 | `radio lounge` | Switch to a radio preset |
-| `fm1` | Select live FM-1 USB audio (when configured) |
+| `capture` | List configured live capture devices |
+| `capture fm1` or `fm1` | Select a named live capture input |
 | `qobuz` | Stop the current live source and re-enable Qobuz playback |
-| `play` / `pause` | Play/pause the active source (radio/FM-1 pause stops the live stream; play reopens it) |
+| `play` / `pause` | Play/pause the active source (radio/capture pause stops the live stream; play reopens it) |
 | `next` / `prev` | Navigate the Qobuz queue or cycle radio presets |
 | `queue` | Display the active source queue (Qobuz tracks or radio presets) |
 | `qobuz queue` | Inspect Qobuz queue when the shared session remains connected |
@@ -397,44 +405,75 @@ Qobuz transport, rechecking ownership under the upstream send lock.
 Confirm the configured renderer (default LOUDNESS) is selected in the Qobuz app; selection changes are
 asynchronous.
 
-### Experimental live FM-1 USB input
+### Experimental live ALSA capture inputs
 
-FM-1 is optional and uses the Raspberry Pi's existing `alsaloop` utility rather
+Named capture devices use the Raspberry Pi's existing `alsaloop` utility rather
 than the Python PCM/DSP pipeline. Install `alsa-utils` if not already installed.
 Stop any manual alsaloop session and the running Loudness instance first.
 
 ```sh
 mkdir -p config
-cp -n config.example/fm1.yaml config/fm1.yaml
+cp -n config.example/capture.yaml config/capture.yaml
 arecord -l
 ```
 
-Edit `config/fm1.yaml` to match your known-working alsaloop capture device,
-sample rate, channels, PCM format and latency. The example is stereo 16-bit
-44.1 kHz at 20 ms; `hw:FM1,0` is a placeholder and must match the actual
-ALSA card name. The playback device is always the same one configured for
-Loudness (or overridden via `--device`).
+Each key in the `devices` mapping is a lowercase, single-word command ID.
+Add additional devices as needed; only one can run at a time. The example
+matches the FM-1 test command (stereo 16-bit 44.1 kHz, 20 ms):
 
-```sh
-sh mvp.sh --streamdeck --fm1-config config/fm1.yaml
+```yaml
+devices:
+  fm1:
+    name: "OFFWORLD FM-1"
+    capture_device: "hw:FM1,0"
+    sample_rate: 44100
+    channels: 2
+    format: S16_LE
+    latency_us: 20000
+    gain_db: 0.0
 ```
 
-Type `fm1` to start the live input. `pause` stops alsaloop; `play` restarts it.
-`radio lounge`, `qobuz`, a fresh Qobuz Play instruction, or quitting the
-application stops and reaps the alsaloop child before another source uses ALSA.
-The console and Stream Deck show FM-1 as live input, with play/pause but no queue
-or seek. If the child exits, the source reports an error; inspect `logs tail`
-and type `play` to retry. No automatic restart is attempted.
+The playback device is always the same one configured for Loudness (or
+overridden via `--device`). The loader automatically looks for `capture.yaml`
+beside the main ALSA configuration; with the standard launcher this is
+`config/capture.yaml`. If absent, the capture source is disabled. To choose a
+different file use `--capture-config /path/to/capture.yaml`. The earlier
+experimental `fm1.yaml` and `--fm1-config` are replaced, not migrated.
 
-The data path is USB capture → alsaloop → configured ALSA DAC. It bypasses
-Loudness's DSP, clipping monitor and spectrum tap. The configured DSP profile
-is retained for Qobuz/radio; FM-1 does not adjust the amplifier gain or undo
-any existing hardware volume adjustment. Stream Deck amplifier volume
-controls remain available. The reported PCM settings are the requested
-configuration, not independently measured hardware negotiation. Separate
-capture/playback clocks may require alsaloop's own synchronisation.
-Qobuz and radio paths and startup behaviour are unchanged when the
-optional flag is omitted.
+```sh
+sh mvp.sh --streamdeck
+```
+
+Type `capture` to see configured inputs; `fm1` or `capture fm1` selects
+the FM-1. `pause` stops alsaloop; `play` restarts it. Switching to another
+capture device, radio, Qobuz (including a fresh remote Play instruction), or
+quitting stops and reaps alsaloop before the next source acquires ALSA.
+The console and Stream Deck show the device name; only play/pause is available,
+not queue or seek. If the child exits, inspect `logs tail` and use `play` to
+retry. No automatic restart is attempted.
+
+#### Optional digital gain
+
+`gain_db: 0.0` (also the default if omitted) uses the original direct
+`alsaloop` → hardware path. A nonzero value between -24 and +6 dB (0.1 dB steps)
+routes through ALSA's native `softvol` PCM. For FM-1, start at +3 dB if required.
+Allow headroom for loud signals: positive gain can clip; there is no limiter.
+
+For nonzero gain, Loudness creates a temporary ALSA configuration visible only
+to its capture tools, opens the gain PCM with a second of silence to initialise
+the mixer control, and sets the gain with `amixer` before starting alsaloop.
+The temporary configuration is removed when the loop stops or fails. The
+dedicated user mixer element may persist on the DAC card but direct hardware
+playback does not traverse it. No global ALSA configuration or amplifier gain
+is changed. The gain path requires `aplay`, `amixer` and a playback card
+supporting ALSA user controls. If setup fails, playback does not silently fall
+back to unadjusted gain. Edit the YAML and restart Loudness to change gain.
+
+Capture bypasses Loudness DSP, clipping monitoring and spectrum analysis.
+The configured DSP profile is retained for Qobuz/radio and any existing
+hardware volume adjustment remains in effect; amplifier volume controls
+remain available. Reported PCM settings are requested, not independently
+measured hardware negotiation. Qobuz and radio paths are unchanged.
 
 ### Radio and source switching
 
@@ -658,6 +697,7 @@ failures request one fresh signed URL.
 | [`controller.py`](controller.py) | Qobuz controller protocol and queue mirror (no socket ownership) |
 | [`dual_role.py`](dual_role.py) | Shared-session WebSocket adapter and controller service |
 | [`sources.py`](sources.py) | Active source management and radio presets |
+| [`capture.py`](capture.py) | Named capture configuration, alsaloop ownership and optional ALSA softvol |
 | [`control_model.py`](control_model.py), [`player_control.py`](player_control.py) | Source contracts, adapters, state, commands and subscriptions |
 | [`console.py`](console.py) | Terminal endpoint using the common player interface |
 | [`audio/player.py`](audio/player.py) | Resource playback, timing, cancellation and gapless preparation |
