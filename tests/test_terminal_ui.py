@@ -22,3 +22,26 @@ class TimelineTests(unittest.TestCase):
         self.assertIn("LIVE", "".join(value for _, value in parts))
         self.assertTrue(all(not style for style, _ in parts))
         self.assertLessEqual(get_cwidth("".join(v for _, v in timeline(state, 8))), 8)
+
+    def test_live_bitrate(self):
+        from audio.pcm import PcmFormat
+        for fmt, expected in (
+            (PcmFormat(44100, 2, 32, source_bitrate=256000, measured_bitrate=847000), "847 kbps"),
+            (PcmFormat(44100, 2, 32, source_bitrate=256000), "~256 kbps"),
+            (None, "— kbps"),
+        ):
+            with self.subTest(expected=expected):
+                state = SourceState("radio", Status.PLAYING, track=Track("1"),
+                                    audio_format=fmt)
+                text = "".join(value for _, value in timeline(state, 80))
+                self.assertIn(expected, text)
+                self.assertIn("LIVE", text)
+                self.assertNotIn("00:00", text)
+
+    def test_capture_retains_live_timeline(self):
+        state = SourceState("capture", Status.PLAYING,
+                            track=Track("input", title="FM1"))
+        text = "".join(value for _, value in timeline(state, 80))
+        self.assertIn("LIVE", text)
+        self.assertIn("00:00", text)
+        self.assertNotIn("kbps", text)

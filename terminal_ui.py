@@ -39,6 +39,14 @@ def rainbow(index, width, bright):
     return "fg:#%02x%02x%02x" % (int(r * 255), int(g * 255), int(b * 255))
 
 
+def radio_bitrate(fmt):
+    if fmt and fmt.measured_bitrate and fmt.measured_bitrate > 0:
+        return f"{fmt.measured_bitrate / 1000:.0f} kbps"
+    if fmt and fmt.source_bitrate and fmt.source_bitrate > 0:
+        return f"~{fmt.source_bitrate / 1000:.0f} kbps"
+    return "— kbps"
+
+
 def timeline(state, columns, colour=True, phase=0):
     """Build a single width-bounded toolbar from a read-only state snapshot."""
     status = state.status.value
@@ -53,10 +61,11 @@ def timeline(state, columns, colour=True, phase=0):
                                fit(f"◌ RECONNECTING · {title or state.source}", columns))])
     pos = max(0, state.position_ms or 0)
     duration = track.duration_ms if track else None
-    known = duration is not None and duration > 0
+    live = state.source == "radio"
+    known = not live and duration is not None and duration > 0
     if known:
         pos = min(pos, duration)
-    left = f"{symbol} {clock(pos)}"
+    left = f"{symbol} {radio_bitrate(state.audio_format) if live else clock(pos)}"
     right = f" −{clock(duration - pos)}" if known else " LIVE" if state.source in ("radio", "capture") else ""
     if not track or status not in ("playing", "paused", "loading"):
         return FormattedText([("", fit(f"{symbol} {state.source} · {status}", columns))])

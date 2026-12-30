@@ -755,3 +755,4 @@ The `spectrum_colour` mode uses solid column colours instead of artwork, with th
 
 - `logs loudness warning` is an alias for `logs warning` (general console threshold).
 - `clear` clears the visible terminal screen and redraws the prompt and playback timeline. Persistent diagnostic logs are not deleted.
+- Live radio shows the rolling encoded audio payload bitrate in kbps instead of elapsed time. It averages about five seconds of audio (not the network transfer rate or decoded PCM bitrate). A reported nominal bitrate is prefixed with `~` until enough audio has been measured; `— kbps` means unavailable. Qobuz retains the elapsed/remaining timeline.
