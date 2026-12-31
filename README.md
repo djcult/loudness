@@ -760,3 +760,5 @@ The `spectrum_colour` mode uses solid column colours instead of artwork, with th
 ### Experimental PyAV capture backend
 
 Set `backend: pyav` on a device in local capture.yaml to use the shared DSP and spectrum output. Omit it or use `alsaloop` to retain the previous path. The experimental backend supports S16_LE mono/stereo, aggregates PCM into latency_us-sized blocks, and applies optional input gain before the shared DSP. Gain can clip before EQ; use headroom. It uses the system ALSA configuration when no override is set. Independent clock drift is not corrected yet; prolonged capture may underrun or overrun. Device reads can delay cancellation. Validate on the Pi before relying on it.
+
+The live capture terminal timeline displays the input sample rate and bit depth (for example, `44.1 kHz / 16-bit`) instead of elapsed time, with `LIVE` on the right. This applies to both capture backends, independently of DSP.

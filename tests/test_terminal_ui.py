@@ -38,10 +38,20 @@ class TimelineTests(unittest.TestCase):
                 self.assertIn("LIVE", text)
                 self.assertNotIn("00:00", text)
 
-    def test_capture_retains_live_timeline(self):
-        state = SourceState("capture", Status.PLAYING,
-                            track=Track("input", title="FM1"))
-        text = "".join(value for _, value in timeline(state, 80))
-        self.assertIn("LIVE", text)
-        self.assertIn("00:00", text)
-        self.assertNotIn("kbps", text)
+    def test_capture_format_timeline(self):
+        from audio.pcm import PcmFormat
+        for fmt, expected in (
+            (PcmFormat(44100, 2, 16), "44.1 kHz / 16-bit"),
+            (PcmFormat(48000, 2, 32, source_bits=24), "48 kHz / 24-bit"),
+            (None, "— kHz / —-bit"),
+        ):
+            with self.subTest(expected=expected):
+                state = SourceState("capture", Status.PLAYING,
+                                    track=Track("input", title="FM1"), audio_format=fmt)
+                text = "".join(value for _, value in timeline(state, 80))
+                self.assertIn("LIVE", text)
+                self.assertIn(expected, text)
+                self.assertNotIn("00:00", text)
+                self.assertNotIn("kbps", text)
+                self.assertLessEqual(get_cwidth(text), 80)
+                self.assertLessEqual(get_cwidth("".join(v for _, v in timeline(state, 8))), 8)

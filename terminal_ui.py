@@ -47,6 +47,12 @@ def radio_bitrate(fmt):
     return "— kbps"
 
 
+def capture_format(fmt):
+    if fmt is None:
+        return "— kHz / —-bit"
+    return f"{fmt.sample_rate / 1000:g} kHz / {fmt.source_bits or fmt.bits_per_sample}-bit"
+
+
 def timeline(state, columns, colour=True, phase=0):
     """Build a single width-bounded toolbar from a read-only state snapshot."""
     status = state.status.value
@@ -61,11 +67,17 @@ def timeline(state, columns, colour=True, phase=0):
                                fit(f"◌ RECONNECTING · {title or state.source}", columns))])
     pos = max(0, state.position_ms or 0)
     duration = track.duration_ms if track else None
-    live = state.source == "radio"
+    live = state.source in ("radio", "capture")
     known = not live and duration is not None and duration > 0
     if known:
         pos = min(pos, duration)
-    left = f"{symbol} {radio_bitrate(state.audio_format) if live else clock(pos)}"
+    if state.source == "radio":
+        label = radio_bitrate(state.audio_format)
+    elif state.source == "capture":
+        label = capture_format(state.audio_format)
+    else:
+        label = clock(pos)
+    left = f"{symbol} {label}"
     right = f" −{clock(duration - pos)}" if known else " LIVE" if state.source in ("radio", "capture") else ""
     if not track or status not in ("playing", "paused", "loading"):
         return FormattedText([("", fit(f"{symbol} {state.source} · {status}", columns))])
