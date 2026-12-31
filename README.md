@@ -381,8 +381,8 @@ qobuz-proxy. Use a clean shell without unrelated production overrides.
 | `state` | Show playback state, position, decoded PCM format and capabilities |
 | `radio` | List presets |
 | `radio lounge` | Switch to a radio preset |
-| `capture` | List configured live capture devices |
-| `capture fm1` or `fm1` | Select a named live capture input |
+| `device` | List configured live capture devices |
+| `device fm1` | Select a named live capture input |
 | `qobuz` | Stop the current live source and re-enable Qobuz playback |
 | `play` / `pause` | Play/pause the active source (radio/capture pause stops the live stream; play reopens it) |
 | `next` / `prev` | Navigate the Qobuz queue or cycle radio presets |
@@ -444,7 +444,7 @@ experimental `fm1.yaml` and `--fm1-config` are replaced, not migrated.
 sh mvp.sh --streamdeck
 ```
 
-Type `capture` to see configured inputs; `fm1` or `capture fm1` selects
+Type `device` to see configured inputs; `device fm1` selects
 the FM-1. `pause` stops alsaloop; `play` restarts it. Switching to another
 capture device, radio, Qobuz (including a fresh remote Play instruction), or
 quitting stops and reaps alsaloop before the next source acquires ALSA.

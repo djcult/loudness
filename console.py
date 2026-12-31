@@ -99,7 +99,7 @@ class Console:
             await self.player.qobuz_diagnostic(line)
             return
         if line == "dsp":
-            if state.active.source == "capture":
+            if state.active.source == "capture" and not getattr(getattr(getattr(self.player, "manager", None), "capture", None), "supports_dsp", False):
                 console_print("DSP: bypassed by capture (configured profile retained).")
                 return
             console_print(f"DSP: {state.dsp_profile if state.dsp_enabled else 'off (bit-perfect bypass)'}"
@@ -107,17 +107,15 @@ class Console:
             return
         if line == "qobuz":
             result = await self.player.select_source("qobuz")
-        elif line == "capture":
+        elif line == "device":
             devices = getattr(self.player, "capture_devices", {})
             if not devices:
                 console_print("No capture devices configured (capture.yaml).")
             for key, name in devices.items():
                 console_print(f"{key}: {name}")
             return
-        elif line.startswith("capture "):
+        elif line.startswith("device "):
             result = await self.player.select_source("capture", line.split(maxsplit=1)[1])
-        elif line in getattr(self.player, "capture_devices", {}):
-            result = await self.player.select_source("capture", line)
         elif line.startswith("radio "):
             result = await self.player.select_source("radio", line.split(maxsplit=1)[1])
         elif line.startswith("dsp "):
@@ -141,7 +139,7 @@ class Console:
             try:
                 action = Action(line)
             except ValueError:
-                console_print("Commands: state, source, qobuz, radio, capture [device], queue, play, pause, next, prev, seek <ms>, dsp, dsp <profile|off>, titles, refresh, session-check, display [mode], logs [options], progress [on|off], clear, quit.")
+                console_print("Commands: state, source, qobuz, radio, device [name], queue, play, pause, next, prev, seek <ms>, dsp, dsp <profile|off>, titles, refresh, session-check, display [mode], logs [options], progress [on|off], clear, quit.")
                 return
             result = await self.player.execute(action)
         if result.message:

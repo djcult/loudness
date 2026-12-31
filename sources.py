@@ -155,7 +155,7 @@ class SourceManager:
 
     async def select_capture(self, device):
         if device not in self.capture_devices:
-            return CommandResult(False, "Unknown capture device. Type capture for the device list.")
+            return CommandResult(False, "Unknown capture device. Type device for the device list.")
         async with self.lock:
             self.epoch += 1
             if self.active != "capture" or self.capture_id != device:

@@ -128,7 +128,7 @@ async def run(args):
         log.warning("DSP volume adjustment unavailable (%s).", volume_target)
     log.info("DSP: %s", dsp.active or "off (bit-perfect bypass)")
     if sys.stdin.isatty():
-        console_print("Sources: qobuz, radio <preset>, radio" + (", capture " + "|".join(captures) if captures else "")
+        console_print("Sources: qobuz, radio <preset>, radio" + (", device " + "|".join(captures) if captures else "")
                       + ", source, state. Type logs for logging status.")
     with loudness_factory(app, args.device, args.decoder, sources), install_dual_role():
         await orchestrate(app, player, interactive=sys.stdin.isatty(), sources=sources,

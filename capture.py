@@ -43,7 +43,7 @@ class CaptureSettings:
 
 # Names share the command namespace with built-in sources and transport commands.
 RESERVED_IDS = frozenset({
-    "capture", "qobuz", "radio", "switching", "stopped", "source", "state",
+    "capture", "device", "qobuz", "radio", "switching", "stopped", "source", "state",
     "queue", "play", "pause", "next", "prev", "previous", "seek", "dsp",
     "titles", "refresh", "session-check", "display", "logs", "progress",
     "clear", "quit",
