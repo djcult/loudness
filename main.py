@@ -86,8 +86,6 @@ async def run(args):
     dsp = load_dsp(args.dsp)
     device = args.device or app._config.speakers[0].audio_device
     output = AlsaPcm(device)
-    captures = {key: CaptureLoop(settings, device) for key, settings in
-                capture_settings(args.config.with_name("capture.yaml"), args.capture_config).items()}
     spectrum = None
     display_mode = None
     volume_target = "auto"
@@ -103,6 +101,10 @@ async def run(args):
         except Exception as exc:
             log.warning("Spectrum unavailable (%s); playback continues.", type(exc).__name__)
     pcm = DspOutput(output, dsp)
+    from audio.capture_input import PyavCapture
+    captures = {key: (PyavCapture(settings, pcm) if settings.backend == "pyav"
+                      else CaptureLoop(settings, device)) for key, settings in
+                capture_settings(args.config.with_name("capture.yaml"), args.capture_config).items()}
     def renderer_session():
         for speaker in app._speakers:
             handler = speaker._playback_handler

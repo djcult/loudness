@@ -28,6 +28,7 @@ class CaptureSettings:
     latency_us: int = 20000
     name: str = "Live input"
     gain_db: float = 0.0
+    backend: str = "alsaloop"
 
     @property
     def audio_format(self):
@@ -74,6 +75,10 @@ def load_capture(path: Path):
                 raise ValueError(f"Capture {field} must be an integer between {low} and {high}")
         if settings.format not in ("S16_LE", "S24_LE", "S24_3LE", "S32_LE"):
             raise ValueError("Capture format must be S16_LE, S24_LE, S24_3LE or S32_LE")
+        if settings.backend not in ("alsaloop", "pyav"):
+            raise ValueError("Capture backend must be alsaloop or pyav")
+        if settings.backend == "pyav" and (settings.format != "S16_LE" or settings.channels not in (1, 2)):
+            raise ValueError("Experimental PyAV capture requires S16_LE mono or stereo")
         gain = settings.gain_db
         if (type(gain) not in (int, float) or not math.isfinite(gain)
                 or not -24 <= gain <= 6 or not math.isclose(gain * 10, round(gain * 10), abs_tol=1e-8)):

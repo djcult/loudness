@@ -756,3 +756,7 @@ The `spectrum_colour` mode uses solid column colours instead of artwork, with th
 - `logs loudness warning` is an alias for `logs warning` (general console threshold).
 - `clear` clears the visible terminal screen and redraws the prompt and playback timeline. Persistent diagnostic logs are not deleted.
 - Live radio shows the rolling encoded audio payload bitrate in kbps instead of elapsed time. It averages about five seconds of audio (not the network transfer rate or decoded PCM bitrate). A reported nominal bitrate is prefixed with `~` until enough audio has been measured; `— kbps` means unavailable. Qobuz retains the elapsed/remaining timeline.
+
+### Experimental PyAV capture backend
+
+Set `backend: pyav` on a device in local capture.yaml to use the shared DSP and spectrum output. Omit it or use `alsaloop` to retain the previous path. The experimental backend supports S16_LE mono/stereo, aggregates PCM into latency_us-sized blocks, and applies optional input gain before the shared DSP. Gain can clip before EQ; use headroom. It uses the system ALSA configuration when no override is set. Independent clock drift is not corrected yet; prolonged capture may underrun or overrun. Device reads can delay cancellation. Validate on the Pi before relying on it.

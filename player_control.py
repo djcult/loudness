@@ -123,7 +123,7 @@ class PlayerController:
                     SourceState(active, Status.SWITCHING if active == "switching" else Status.STOPPED))
         dsp = self.manager.dsp
         return PlayerState(snapshot, tuple(self.sources), dsp.selected if dsp else None,
-                           dsp.enabled if dsp and active != "capture" else False, tuple(dsp.profiles) if dsp else ())
+                           dsp.enabled if dsp and (active != "capture" or getattr(self.manager.capture, "supports_dsp", False)) else False, tuple(dsp.profiles) if dsp else ())
 
     def source_state(self, source):
         return self.sources[source].snapshot()
@@ -252,7 +252,7 @@ class PlayerController:
     async def set_dsp(self, enabled=None, profile=None):
         async with self._commands:
             dsp = self.manager.dsp
-            if self.manager.active == "capture":
+            if self.manager.active == "capture" and not getattr(self.manager.capture, "supports_dsp", False):
                 return CommandResult(False, "Capture bypasses DSP. Switch to Qobuz or radio to change the profile.")
             if dsp is None:
                 return CommandResult(False, "DSP unavailable.")
