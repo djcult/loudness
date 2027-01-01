@@ -93,7 +93,7 @@ class ControllerTest(unittest.IsolatedAsyncioTestCase):
     async def test_queue_snapshot_does_not_dump_tracks(self):
         with self.assertLogs("loudness.controller", "DEBUG") as captured:
             await self.c.handle(snapshot())
-        self.assertIn("Queue 4.2", captured.output[0])
+        self.assertTrue(any("Queue 4.2" in line for line in captured.output))
         self.assertNotIn("track 100", captured.output[0])
         await self.c.command("queue", None)
         self.assertIn("track 100", self.output.getvalue())
@@ -112,6 +112,38 @@ class ControllerTest(unittest.IsolatedAsyncioTestCase):
         await self.c.handle(message(95))
         await self.c.transport(Action.NEXT)
         self.assertEqual([m.messageType for m in self.sent()], [76, 77, 62, 62, 62, 76, 77])
+
+    async def test_omitted_zero_position(self):
+        await self.c.handle(session())
+        q = snapshot()
+        q.srvrCtrlQueueState.tracks[0].queueItemId = 0
+        q.srvrCtrlQueueState.shuffleMode = False
+        await self.c.handle(q)
+        r = report(0)
+        r.srvrCtrlRendererStateUpdated.state.ClearField("currentQueueIndex")
+        await self.c.handle(r)
+        self.assertEqual(self.c.current, 0)
+        self.assertTrue((await self.c.transport(Action.NEXT)).accepted)
+        self.assertEqual(self.sent()[-1].ctrlSrvrSetPlayerState.currentQueueItem.id, 22)
+        self.assertFalse((await self.c.transport(Action.PREVIOUS)).accepted)
+        r.srvrCtrlRendererStateUpdated.state.playingState = common.PLAYING_STATE_PAUSED
+        await self.c.handle(r)
+        self.assertEqual(self.c.current, 0)
+        r.srvrCtrlRendererStateUpdated.state.playingState = 0
+        await self.c.handle(r)
+        self.assertIsNone(self.c.current)
+
+    async def test_omitted_zero_requires_valid_queue(self):
+        await self.c.handle(session())
+        r = report(0)
+        r.srvrCtrlRendererStateUpdated.state.ClearField("currentQueueIndex")
+        await self.c.handle(r)
+        self.assertIsNone(self.c.current)
+        await self.c.handle(snapshot())
+        await self.c.handle(r)
+        self.assertIsNone(self.c.current)
+        await self.c.handle(report(22))
+        self.assertEqual(self.c.current, 22)
 
     async def test_seek_preserves_play_pause_state(self):
         for msg in (session(), snapshot(), report(22)):

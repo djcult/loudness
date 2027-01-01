@@ -122,6 +122,16 @@ class Controller:
                 state = report.state
                 # Tag 5 is an item ID on current servers despite the old name.
                 item = state.currentQueueIndex if state.HasField("currentQueueIndex") else None
+                # The renderer can omit the scalar default (zero) on the wire.
+                # Only infer item zero from an active playback report and a
+                # validated queue containing exactly one such item.
+                if (item is None and state.currentQueueIndex == 0
+                        and state.playingState in (common.PLAYING_STATE_PLAYING,
+                                                   common.PLAYING_STATE_PAUSED)
+                        and self.version is not None
+                        and sum(i == 0 for i, _ in self.rows) == 1):
+                    item = 0
+                    log.debug("Resolved omitted currentQueueIndex to queue item 0")
                 log.debug("Renderer state: previous_item=%r item=%r field_present=%s raw_index=%r playing=%s",
                           self.current, item, state.HasField("currentQueueIndex"),
                           state.currentQueueIndex, state.playingState)
