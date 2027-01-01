@@ -6,6 +6,7 @@ from audio.player import PlayableResource
 from qobuz import source_command_handler
 from qobuz_proxy.proto import payload
 from sources import SourceManager
+from control_model import CommandResult, Status
 
 
 def state(playing=None, track=None):
@@ -44,6 +45,34 @@ class TakeoverTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.manager.active, "qobuz")
         self.assertIsNone(self.manager.radio_task)
         self.handler.handle_message.assert_awaited_with(41, msg, self.handler._generation)
+
+    async def test_capture_takeover_releases_capture_before_dispatch(self):
+        fm1 = Mock(status=Status.STOPPED, task=None)
+        async def start():
+            fm1.status = Status.PLAYING
+            fm1.task = object()
+            return CommandResult(True)
+        async def stop():
+            fm1.status = Status.STOPPED
+            fm1.task = None
+        fm1.start = AsyncMock(side_effect=start)
+        fm1.stop = AsyncMock(side_effect=stop)
+        self.manager.capture_devices["fm1"] = fm1
+        await self.manager.select_capture("fm1")
+        await self.handler.dispatch_message(41, state(3))
+        self.assertEqual(self.manager.active, "capture")
+        self.assertIsNotNone(fm1.task)
+        await self.handler.dispatch_message(41, state(2, 0xffffffff))
+        self.assertEqual(self.manager.active, "capture")
+
+        async def handle(*args):
+            self.assertIsNone(fm1.task)
+            self.assertEqual(self.manager.active, "qobuz")
+        self.handler.handle_message = AsyncMock(side_effect=handle)
+        msg = state(2, 123)
+        await self.handler.dispatch_message(41, msg)
+        fm1.stop.assert_awaited_once()
+        self.handler.handle_message.assert_awaited_once_with(41, msg, self.handler._generation)
 
     async def test_bare_play_requires_loaded_track(self):
         await self.manager.select_radio("a")

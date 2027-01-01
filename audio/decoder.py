@@ -11,6 +11,8 @@ import aiohttp
 
 from .pcm import PcmFormat
 
+DEFAULT_READ_TIMEOUT_SECONDS = 3
+
 PCMConsumer = Callable[[bytes], Awaitable[None]]
 FormatConsumer = Callable[[PcmFormat], Awaitable[None]]
 

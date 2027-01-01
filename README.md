@@ -4,7 +4,7 @@
 Loudness is a lightweight audio player intended to preserve audio bit-perfectly
 by default. Its modular architecture is designed to support multiple sources,
 controllers and audio backends. The current focus is ALSA output, Qobuz and
-internet radio sources, and Stream Deck control.
+internet radio sources, experimental live ALSA capture, and Stream Deck control.
 
 **Development status:** Qobuz playback and queue control, internet radio,
 gapless playback and the Stream Deck display have been exercised on the Pi.
@@ -20,7 +20,7 @@ and read state from the same interface. Source adapters expose their own
 capabilities, queues and playback state. The source manager serialises source
 changes and grants one source ownership of the audio output at a time.
 
-A source supplies a playable resource and metadata. The playback renderer
+A Qobuz or radio source supplies a playable resource and metadata. The playback renderer
 controls decoding and timing, optionally applies DSP, then writes PCM to an
 audio backend. Sources and controllers use these boundaries without owning
 hardware-specific device details.
@@ -31,6 +31,10 @@ flowchart TD
     PC --> SM["Source manager"]
     SM --> Q["Qobuz source adapter"]
     SM --> R["Radio source adapter"]
+    SM --> L["Named capture source"]
+    L --> CAP["PyAV ALSA PCM capture"]
+    CAP --> G["Optional input gain"]
+    G --> DSP
     Q --> PR["PlayableResource"]
     R --> PR
     PR --> AP["AudioPlayer / renderer"]
@@ -41,7 +45,8 @@ flowchart TD
 
 The source manager currently arbitrates one physical ALSA output. Qobuz and
 radio have separate source state and playback sessions, but both reach the same
-PCM/DSP output stage. The boundaries are intended to let us add sources,
+PCM/DSP output stage. Named live inputs also use PyAV and the same PCM/DSP
+output, with optional digital input gain. The boundaries are intended to let us add sources,
 control surfaces and backends without coupling them to one another.
 
 ### Internal design principles
@@ -54,7 +59,7 @@ control surfaces and backends without coupling them to one another.
 | Source manager | Serialize handovers and ensure only one source owns playback output. |
 | Renderer and audio path | Decode a playable resource, preserve native format where possible, apply optional DSP and write PCM. |
 | Audio backend | Own hardware access and backend-specific format handling. ALSA is the current backend. |
-| Optional processing | Keep DSP bypassed by default; do not add gain or resampling to the bypass path. |
+| Optional processing | Default to the configured room correction profile; keep the bypass path free of gain or resampling. |
 
 ### Qobuz Connect integration
 
@@ -143,9 +148,10 @@ option; PyAV is the default and radio always uses PyAV.
 | Control and state | Internal player facade, source adapters, capability-aware commands, immutable snapshots, and latest-state subscriptions are implemented. |
 | Qobuz source | Qobuz renderer and controller roles share one session. Main queue visibility, metadata, transport and reconnect handling are implemented and tested on the Pi. |
 | Internet radio | Eight configurable presets, artwork, selectable playback and initial Qobuz takeover are implemented. |
+| Live capture | Named ALSA inputs through the shared PCM/DSP and spectrum path, with optional digital gain. |
 | Renderer and playback | PyAV resource decoding, seeking and gapless handling are implemented; continue testing unusual formats and queue changes. |
 | Audio backend | ALSA S32_LE output is the current backend. Additional backends remain future work. |
-| DSP | Native-rate filters, profiles, live transitions and profile volume-step offsets are implemented. Confirm cost and adjustment behaviour on the Pi. |
+| DSP | Native-rate filters, profiles and live transitions are implemented. Confirm processing cost on the Pi. |
 | Control surfaces | Console and Stream Deck display/transport are implemented. IR-Droid amplifier volume sending is optional; IR receiving and web/API control remain future work. |
 | Local files | PyAV file decoding and seeking work; browsing, a file queue and source adapter remain to be implemented. |
 | Deployment | MVP launcher is available. Service configuration, long-running resilience and observability remain. |
@@ -222,7 +228,10 @@ uses a dark background and the station name.
 When playback stops and metadata is absent the display clears.
 
 Image download/decode and HID rendering are independent of PCM playback.
-A failed or absent device leaves playback running; restart to retry.
+A failed or absent device leaves playback running. The display retries every
+five seconds with a fresh HID connection, restores the current player state and
+display mode, and checks the connection even when artwork is static. Transport
+errors include the failing operation and available HID error detail in diagnostics.
 Use the existing udev permissions for the Stream Deck.
 The brightness is 50%; the default animation target is 24 FPS. The launcher creates
 `config/streamdeck.yaml` if missing; change the pauses, target frame rate, speed or title colour and restart:
@@ -305,8 +314,9 @@ Restart the MVP to reload edited YAML.
 | --- | --- |
 | `config/alsa.yaml` ([example](config.example/alsa.yaml)) | Single Qobuz speaker, name, UUID, quality, ports and hardware output |
 | `config/radio.yaml` ([example](config.example/radio.yaml)) | Radio station IDs, names, stream URLs, optional artwork/buffering and order |
+| `config/capture.yaml` ([example](config.example/capture.yaml)) | Optional named ALSA live inputs and per-device digital gain |
 | `config/streamdeck.yaml` ([example](config.example/streamdeck.yaml)) | Display, spectrum and volume routing settings |
-| `config/dsp.yaml` ([example](config.example/dsp.yaml)) | DSP profiles, volume step offsets and enabled-by-default flag |
+| `config/dsp.yaml` ([example](config.example/dsp.yaml)) | DSP profiles, preamps, channel trims and enabled-by-default flag |
 | `config/infrared.yaml` ([example](config.example/infrared.yaml)) | Optional IR-Droid transmitter device and RC-5 volume codes |
 | `config/logging.yaml` ([example](config.example/logging.yaml)) | Console and diagnostic file log levels, colours, rotation and component overrides |
 | `~/.local/state/loudness/credentials.json` | Cached sign-in managed by qobuz-proxy (uses `$XDG_STATE_HOME/loudness` if set) |
@@ -374,8 +384,12 @@ qobuz-proxy. Use a clean shell without unrelated production overrides.
 | `state` | Show playback state, position, decoded PCM format and capabilities |
 | `radio` | List presets |
 | `radio lounge` | Switch to a radio preset |
-| `qobuz` | Stop radio and re-enable Qobuz playback |
-| `play` / `pause` | Play/pause the active source (radio pause stops the stream; play reopens it) |
+| `radio <URL>` | Play a live HTTP(S) stream without saving it |
+| `radio save <id> [name]` | Save the currently selected runtime URL to local radio.yaml |
+| `device` | List configured live capture devices |
+| `device fm1` | Select a named live capture input |
+| `qobuz` | Stop the current live source and re-enable Qobuz playback |
+| `play` / `pause` | Play/pause the active source (radio/capture pause stops the live stream; play reopens it) |
 | `next` / `prev` | Navigate the Qobuz queue or cycle radio presets |
 | `queue` | Display the active source queue (Qobuz tracks or radio presets) |
 | `qobuz queue` | Inspect Qobuz queue when the shared session remains connected |
@@ -383,9 +397,11 @@ qobuz-proxy. Use a clean shell without unrelated production overrides.
 | `titles` | Resolve titles and artists for the first 30 queue rows; retry missing titles by repeating |
 | `refresh` | Request fresh Qobuz queue and renderer state |
 | `session-check` | Confirm the shared session and renderer activation without printing identifiers |
-| `dsp` | Display DSP state and available profiles |
+| `dsp` / `dsp status` | Display DSP state and available profiles |
 | `dsp off` | Disable DSP (bit-perfect bypass) |
-| `dsp <profile>` | Select and enable a named DSP profile (e.g. `dsp loudness`) |
+| `dsp room on` / `dsp room off` | Enable or disable room correction independently of loudness |
+| `dsp loudness on` / `dsp loudness off` | Enable or disable loudness independently of room correction |
+| `dsp <profile>` | Select an exclusive named profile (e.g. `dsp room`, `dsp loudness`, `dsp room+loudness`) |
 | `quit` | Shut down both controller and renderer and release audio |
 
 Automatic queue updates print only a short summary; use `queue`, `qobuz queue` or
@@ -396,9 +412,77 @@ Qobuz transport, rechecking ownership under the upstream send lock.
 Confirm the configured renderer (default LOUDNESS) is selected in the Qobuz app; selection changes are
 asynchronous.
 
+### Live ALSA capture inputs
+
+Named capture inputs use PyAV/FFmpeg to read PCM from ALSA into Loudness's
+shared PCM, DSP and spectrum pipeline. Stop other applications using the
+capture or playback hardware before starting Loudness.
+
+```sh
+mkdir -p config
+cp -n config.example/capture.yaml config/capture.yaml
+arecord -l
+```
+
+Each key in the `devices` mapping is a lowercase command ID. Only one input
+can be active at a time. The FM-1 example uses stereo 16-bit 44.1 kHz PCM:
+
+```yaml
+devices:
+  fm1:
+    name: "fm1"
+    capture_device: "hw:FM1,0"
+    sample_rate: 44100
+    channels: 2
+    format: S16_LE
+    latency_us: 20000
+    gain_db: 0.0
+```
+
+Existing `backend: pyav` settings are still accepted; the field can be
+omitted. The former `backend: alsaloop` and softvol path have been removed:
+delete that setting or change it to `pyav`. Capture currently supports
+S16_LE mono or stereo.
+
+The playback device is the usual Loudness output (or `--device`).
+The loader automatically looks for `capture.yaml` beside the ALSA config
+(normally `config/capture.yaml`). If absent, capture is disabled.
+Use `--capture-config /path/to/capture.yaml` for a different file.
+
+Type `device` to list inputs; `device fm1` selects the FM-1. Pause closes the
+input; play reopens it. Source changes and shutdown release the capture before
+the next source opens the PCM output. The device name and input sample rate /
+bit depth appear in the live display. Play/pause, DSP and spectrum analysis
+are supported; seeking is not.
+
+PCM is aggregated into `latency_us`-sized blocks. Optional input gain
+(`gain_db`, -24 to +6 dB in 0.1 dB steps) is applied before DSP; at zero gain
+the captured samples pass unchanged to the shared output. Positive gain can
+clip, so allow headroom. Edit the YAML and restart to change gain.
+
+PyAV uses the system ALSA configuration if no ALSA override is set.
+Independent capture and playback clock drift is not corrected; long sessions
+may underrun or overrun, and blocking device reads can delay cancellation.
+If capture fails, inspect `logs tail` and retry with `play`.
+
 ### Radio and source switching
 
 The following presets are preconfigured and editable in `config/radio.yaml`.
+
+To try a stream directly, enter `radio https://example.org/Stream.flac` at
+the Loudness prompt (replace with a real stream URL). The URL is case-sensitive
+and uses the existing radio reconnect and DSP handling. No preset is created
+until you explicitly save it. Pause/play works as usual; next/previous are
+disabled until the stream is saved or a preset is selected.
+
+Use `radio save myradio My Radio Station` to append the selected runtime
+stream to the active local radio configuration without interrupting playback.
+The ID must be unique; the optional name defaults to the stream hostname.
+Existing entries and comments are preserved for block-style YAML. The preset
+then appears in the radio list and next/previous cycling. The tracked example
+configuration is not writable through this command; use the normal launcher
+or supply a local file with `--radio`. Edit that file to add artwork or a
+station-specific buffer or read timeout.
 
 | ID | Station |
 | --- | --- |
@@ -445,6 +529,24 @@ all other example radio presets use this direct path. Only the opt-in radio
 presets incur the extra startup/live latency and memory cost (about 1.8 MB for
 10 seconds of 44.1 kHz stereo 16-bit PCM).
 
+#### Optional radio read timeout
+
+A station may also set `read_timeout_seconds` (1–60 seconds, default 3) in
+`config/radio.yaml`. For example, under a station's existing entry:
+
+```yaml
+    buffer_seconds: 20
+    read_timeout_seconds: 30
+```
+
+This passes a longer read timeout to PyAV for that station, with or without
+PCM buffering. The open timeout remains eight seconds. Brief network stalls
+may be absorbed by the PCM buffer instead of immediately triggering a reconnect.
+A timeout cannot fix a server that closes the stream or returns an I/O error.
+A blocked native read can also delay pause or source switching until it returns;
+use the smallest timeout that is reliable. Other radio presets, unsaved runtime
+URLs and Qobuz retain their existing timeouts. Restart to load YAML changes.
+
 Existing local configuration is **not** overwritten by a Git pull or launcher.
 From the repository root, preview and then apply the optional migration:
 
@@ -479,27 +581,27 @@ does not establish that the renderer received a Play command.
 
 ### DSP profiles
 
-The default is bit-perfect bypass. The supplied loudness filter is the current tuned profile.
+The supplied configuration starts with room correction enabled and loudness
+disabled. The room profile contains the independent left and right REW
+peaking filters measured at the centre listening position on 1 January 2027.
+These filters are specific to that room and system; remeasure or replace them
+for a different installation. The existing tuned loudness shelves are unchanged.
 
-A profile may define a signed integer `volume_adjustment_steps` from −50 to +50.
-These are increments from the selected volume controller, not decibels. Enabling
-that profile applies its configured offset; disabling DSP means zero. Switching
-profiles applies only the difference: moving from +3 to −1 sends −4 steps, and
-turning DSP off from −1 sends +1. If no selected volume backend is available,
-DSP still changes and the command reports that the volume adjustment was not
-applied. While DSP is active, controller availability changes trigger
-reconciliation: the old backend's offset is removed before the new backend gets
-the active profile's offset. If the old backend is unavailable, the new offset
-is held back to avoid double adjustment; it can be reconciled when the old
-backend is available again. The IR-Droid amplifier backend is available when enabled in
-`config/infrared.yaml`; Qobuz volume remains fixed in this build.
+If upgrading an existing installation, `config/dsp.yaml` is not overwritten.
+Copy the `room:` profile from [config.example/dsp.yaml](config.example/dsp.yaml)
+into the existing `profiles:` mapping, and set the top-level `enabled: true`
+and `profile: room`. Preserve your existing loudness and other profiles.
+
+DSP changes leave the amplifier volume unchanged. The configured digital
+`preamp_db` controls headroom; manual volume controls remain available
+independently of DSP. Remove any legacy `volume_adjustment_steps` entries
+from your existing DSP configuration; they are ignored.
 
 ```yaml
-enabled: false
-profile: loudness
+enabled: true
+profile: room
 profiles:
   loudness:
-    volume_adjustment_steps: 1
     preamp_db: -6.0
     filters:
       - type: low_shelf
@@ -510,18 +612,47 @@ profiles:
         frequency_hz: 3500
         gain_db: 1.0
         slope: 0.5
+  room:
+    preamp_db: 0.0
+    filters: []
+    left:
+      gain_db: 0.0
+      filters:
+        - {type: peak, frequency_hz: 193.0, gain_db: -4.2, q: 5.000}
+        - {type: peak, frequency_hz: 233.0, gain_db: -4.4, q: 5.000}
+        - {type: peak, frequency_hz: 314.0, gain_db: -4.1, q: 5.000}
+        - {type: peak, frequency_hz: 387.0, gain_db: -4.5, q: 5.000}
+    right:
+      gain_db: 0.0
+      filters:
+        - {type: peak, frequency_hz: 132.5, gain_db: -9.5, q: 3.340}
+        - {type: peak, frequency_hz: 247.0, gain_db: -3.8, q: 4.775}
+        - {type: peak, frequency_hz: 319.0, gain_db: -3.3, q: 4.998}
+        - {type: peak, frequency_hz: 465.0, gain_db: -2.2, q: 4.974}
 ```
+
+A profile can define common `filters`, plus optional `left` and `right` mappings with
+their own `filters` and `gain_db` channel trims (default 0 dB, range −24 to
++24 dB). Channel-specific processing applies only to stereo PCM; for other
+channel counts it is skipped with a warning, and common processing remains
+active. When both `room` and `loudness` are configured, the engine derives
+`room+loudness` automatically with summed preamps, summed channel gains and
+cascaded filters. For example, room at −2 dB and loudness at −4 dB produce
+a combined preamp of −6 dB. Do not define that derived profile separately.
 
 Additional profiles can cascade multiple `low_shelf`, `high_shelf` and
 `peak` filters (peaks accept `q`, shelves accept `slope`). Coefficients are
 computed at the source sample rate; frequency must be below Nyquist. The
-DSP stage performs float64 SOS filtering, rounds and saturates to signed
-32-bit PCM, and preserves filter history across compatible gapless joins.
+DSP stage applies the preamp and common SOS filters, then independent stereo
+channel filters and trims, all in float64. It rounds and saturates to signed
+32-bit PCM only once, and preserves filter history across compatible gapless
+joins.
 The 32-bit output retains sub-16-bit precision from the preamp and EQ rather
 than quantizing back to the original source depth. No dither is applied.
-Use sufficient negative preamp to limit clipping. Peak transients may still
-clip. The shared DSP stage detects sample clipping immediately before integer
-saturation and records a WARNING with profile, rate, clipped sample count and
+Use sufficient negative preamp to limit clipping. The supplied room profile
+has cuts only and zero preamp attenuation; its transients may still clip.
+With the supplied defaults, the combined preamp is −6 dB. The shared
+DSP stage detects sample clipping immediately before integer saturation and records a WARNING with profile, rate, clipped sample count and
 pre-clamp peak in dBFS. The first event is immediate; repeated overflows are
 aggregated at five-second intervals and pending counts are flushed on DSP
 profile changes or PCM close. This is sample-peak monitoring, not intersample
@@ -533,9 +664,14 @@ changing the PCM rate or format. The fully bypassed path forwards existing
 S32 bytes unchanged or left-aligns narrower samples by zero-padding, without
 importing NumPy/SciPy or running filters. The first activation can take longer
 while the libraries load. A new PCM handle resets filter state.
-The profile applies equally to radio and Qobuz. Use `dsp loudness` to enable
-it, `dsp off` to bypass and `dsp` to show status. Runtime changes do not rewrite
-configuration; `profile` selects the default profile at startup and
+The profiles apply equally to radio, Qobuz and PCM capture. Use
+`dsp loudness on` to add loudness to the room correction and
+`dsp loudness off` to remove it without disabling room correction.
+`dsp room on` and `dsp room off` independently control room correction.
+The original `dsp <profile>` command still selects an exclusive profile;
+`dsp loudness` selects loudness alone. Use `dsp off` for sample-exact
+bypass and `dsp status` to show the active profile. Runtime changes do not
+rewrite configuration; `profile` selects the default profile at startup and
 `enabled: true` activates it immediately.
 
 ### Logging and diagnostics
@@ -618,6 +754,7 @@ failures request one fresh signed URL.
 | [`controller.py`](controller.py) | Qobuz controller protocol and queue mirror (no socket ownership) |
 | [`dual_role.py`](dual_role.py) | Shared-session WebSocket adapter and controller service |
 | [`sources.py`](sources.py) | Active source management and radio presets |
+| [`capture.py`](capture.py) | Named capture configuration and validation |
 | [`control_model.py`](control_model.py), [`player_control.py`](player_control.py) | Source contracts, adapters, state, commands and subscriptions |
 | [`console.py`](console.py) | Terminal endpoint using the common player interface |
 | [`audio/player.py`](audio/player.py) | Resource playback, timing, cancellation and gapless preparation |
@@ -675,3 +812,5 @@ The `spectrum_colour` mode uses solid column colours instead of artwork, with th
 
 - `logs loudness warning` is an alias for `logs warning` (general console threshold).
 - `clear` clears the visible terminal screen and redraws the prompt and playback timeline. Persistent diagnostic logs are not deleted.
+- The now-playing toolbar permanently shows the active DSP profile on the right (`DSP: loudness`, for example), or `DSP: off` when bypassed. It updates with the player state, even when playback is paused or stopped.
+- Live radio shows the rolling encoded audio payload bitrate in kbps instead of elapsed time. It averages about five seconds of audio (not the network transfer rate or decoded PCM bitrate). A reported nominal bitrate is prefixed with `~` until enough audio has been measured; `— kbps` means unavailable. Qobuz retains the elapsed/remaining timeline.

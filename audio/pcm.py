@@ -29,6 +29,7 @@ class PcmFormat:
     source_codec: str | None = field(default=None, compare=False)
     source_bits: int | None = field(default=None, compare=False)
     source_bitrate: int | None = field(default=None, compare=False)
+    measured_bitrate: int | None = field(default=None, compare=False)
 
 
 class PcmDevice(Protocol):

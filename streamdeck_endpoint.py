@@ -17,6 +17,8 @@ log = logging.getLogger("loudness.streamdeck")
 MAX_ARTWORK_BYTES = 4_000_000
 MAX_ARTWORK_PIXELS = 16_000_000
 DEFAULT_FPS = 24
+RECONNECT_SECONDS = 5.0
+HEALTH_CHECK_SECONDS = 1.0
 DISPLAY_MODES = ("now_playing", "spectrum_title", "spectrum", "spectrum_colour")
 
 
@@ -164,21 +166,31 @@ class DeckOutput:
     def open(self):
         from StreamDeck.DeviceManager import DeviceManager
         from StreamDeck.ImageHelpers import PILHelper
+        from StreamDeck.Transport.Transport import TransportError
         from now_playing import NowPlayingRenderer
         settings = self.settings
         decks = DeviceManager().enumerate()
         deck = next((d for d in decks if d.key_count() == 15
                      and d.key_layout() == (3, 5)), None)
         if deck is None:
-            raise RuntimeError("No compatible 15-key Stream Deck")
-        deck.open()
+            raise TransportError("No compatible 15-key Stream Deck")
         self.deck = deck
+        deck.open()
         self.to_native = PILHelper.to_native_format
         self.key_size = deck.key_image_format()["size"]
         self.set_mode(settings.display_mode)
         deck.reset()
         deck.set_brightness(50)
         deck.set_key_callback(self._handle_key)
+
+    def check_connection(self):
+        # The SDK's reader can close the HID handle after a read error.
+        # Check even when the display is static and sends no new images.
+        from StreamDeck.Transport.Transport import TransportError
+        if self.deck is None or not self.deck.is_open():
+            raise TransportError("HID handle closed (possible reader failure)")
+        if not self.deck.connected():
+            raise TransportError("HID device no longer connected")
 
     def set_key_handler(self, handler):
         self.key_handler = handler
@@ -307,15 +319,40 @@ class DeckOutput:
             self.previous_tiles[i] = tile
 
     def close(self):
-        if self.deck is not None:
+        deck, self.deck = self.deck, None
+        self.key_handler = None
+        if deck is not None:
             try:
-                self.deck.reset()
+                deck.set_key_callback(None)
+                # The SDK reader uses nonblocking HID reads. Stop it before
+                # closing so a reconnect does not leave a stale reader behind.
+                deck.run_read_thread = False
+                if deck.is_open():
+                    deck.reset()
             finally:
-                self.deck.close()
-                self.deck = None
+                deck.close()
 
 
 async def run_streamdeck(player, output=None, config_path=None):
+    """Supervise the optional display without interrupting audio playback."""
+    try:
+        settings = load_streamdeck_settings(config_path)
+        if hasattr(player, "set_volume_target"):
+            player.set_volume_target(settings.volume_target)
+    except Exception as exc:
+        log.warning("Stream Deck configuration unavailable (%s); playback continues",
+                    type(exc).__name__)
+        return
+
+    while True:
+        # Production reconnects always enumerate again and get a fresh handle,
+        # renderer and tile cache. An injected output is only used by tests.
+        await _streamdeck_session(player, output if output is not None else DeckOutput(settings),
+                                  settings)
+        await asyncio.sleep(RECONNECT_SECONDS)
+
+
+async def _streamdeck_session(player, output, settings):
     """Consume latest snapshots at a display cadence; audio never waits for USB."""
     artwork_task = None
     cache = OrderedDict()
@@ -325,16 +362,16 @@ async def run_streamdeck(player, output=None, config_path=None):
     identity = None
     loop = asyncio.get_running_loop()
     started = loop.time()
+    phase = "open"
+    session_active = True
     try:
-        settings = load_streamdeck_settings(config_path)
-        output = output if output is not None else DeckOutput(settings)
-        if hasattr(player, "set_volume_target"):
-            player.set_volume_target(settings.volume_target)
         pressed = set()
         released = {}
         pause_action = False
         def key_event(key, down):
             nonlocal pause_action
+            if not session_active:
+                return
             was_pressed = key in pressed
             if down:
                 pressed.add(key)
@@ -347,6 +384,8 @@ async def run_streamdeck(player, output=None, config_path=None):
                     released[key] = loop.time()
             if down and not was_pressed and key in (0, 1, 2, 3, 4, 14):
                 async def command(pause=pause_action):
+                    if not session_active:
+                        return
                     try:
                         if key == 0:
                             await (player.pause() if pause else player.play())
@@ -366,15 +405,29 @@ async def run_streamdeck(player, output=None, config_path=None):
         mode = settings.display_mode
         fps = settings.scroll_fps if mode == "now_playing" else settings.spectrum_fps
         await native_call(output.open)
+        requested = getattr(player, "display_mode", None) or settings.display_mode
+        if requested != mode:
+            phase = "set mode"
+            await native_call(output.set_mode, requested)
+            mode = requested
+            fps = settings.scroll_fps if mode == "now_playing" else settings.spectrum_fps
         startup = hasattr(output, "show_startup")
         if startup:
+            phase = "startup image"
             await native_call(output.show_startup)
         log.info("Stream Deck display and controls ready (target %.1f FPS)",
                  fps)
         timeout = aiohttp.ClientTimeout(total=8)
+        phase = "subscribe"
         async with aiohttp.ClientSession(timeout=timeout) as http, player.subscribe() as events:
+            next_health_check = loop.time() + HEALTH_CHECK_SECONDS
             while True:
                 frame_started = loop.time()
+                if frame_started >= next_health_check and hasattr(output, "check_connection"):
+                    phase = "health check"
+                    await native_call(output.check_connection)
+                    next_health_check = loop.time() + HEALTH_CHECK_SECONDS
+                phase = "state update"
                 try:
                     state = events.get_nowait().active
                 except asyncio.QueueEmpty:
@@ -407,6 +460,7 @@ async def run_streamdeck(player, output=None, config_path=None):
                             cache.popitem(last=False)
                 requested = getattr(player, "display_mode", None) or settings.display_mode
                 if requested != mode:
+                    phase = "set mode"
                     await native_call(output.set_mode, requested)
                     mode = requested
                     started = loop.time()
@@ -426,6 +480,7 @@ async def run_streamdeck(player, output=None, config_path=None):
                             released.pop(key, None)
                     output.set_controls_state(visible, pause_action,
                                               getattr(player, "volume_available", False))
+                phase = "render/write"
                 if mode != "now_playing":
                     tap = getattr(player, "spectrum", None)
                     levels = tap.levels() if tap else (0,) * 5
@@ -436,8 +491,14 @@ async def run_streamdeck(player, output=None, config_path=None):
     except asyncio.CancelledError:
         raise
     except Exception as exc:
-        log.warning("Stream Deck unavailable (%s); playback continues", type(exc).__name__)
+        # HID errors contain useful transport diagnostics; other exceptions
+        # may contain sensitive artwork URLs, so log only their class.
+        detail = (": " + str(exc).replace("\n", " ")[:240]
+                  if type(exc).__name__ == "TransportError" else "")
+        log.warning("Stream Deck unavailable (%s%s) during %s; playback continues; retrying in %g seconds",
+                    type(exc).__name__, detail, phase, RECONNECT_SECONDS)
     finally:
+        session_active = False
         if artwork_task:
             artwork_task.cancel()
             await asyncio.gather(artwork_task, return_exceptions=True)

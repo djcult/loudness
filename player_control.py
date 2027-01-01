@@ -60,19 +60,46 @@ class RadioMediaSource:
         m = self.manager
         items = tuple(QueueItem(key, Track(key, resource.title, artwork_url=resource.artwork_url))
                       for key, resource in m.stations.items())
-        track = next((item.track for item in items if item.id == m.station), None)
+        resource = m.radio_resource
+        track = (Track(m.station or "runtime-radio", resource.title, artwork_url=resource.artwork_url)
+                 if resource is not None else None)
+        capabilities = {Action.PLAY, Action.PAUSE}
+        if m.station is not None:
+            capabilities.update((Action.NEXT, Action.PREVIOUS))
         fmt = m.radio_player.audio_format if m.radio_status is Status.PLAYING else None
         return SourceState("radio", m.radio_status,
-                           frozenset({Action.PLAY, Action.PAUSE, Action.NEXT, Action.PREVIOUS}),
-                           m.station is not None, track, None, fmt, items, True, m.station)
+                           frozenset(capabilities),
+                           resource is not None, track, None, fmt, items, True, m.station)
 
     async def select(self, preset=None):
         if preset is None:
-            return CommandResult(False, "Select radio with a preset.")
+            return CommandResult(False, "Select radio with a preset or HTTP(S) URL.")
         return await self.manager.select_radio(preset)
 
     async def execute(self, action, position_ms=None):
         return await self.manager.radio_transport(action)
+
+
+class CaptureMediaSource:
+    def __init__(self, manager):
+        self.manager = manager
+
+    def snapshot(self):
+        loop = self.manager.capture
+        key = self.manager.capture_id
+        return SourceState("capture", loop.status if loop else Status.STOPPED,
+                           frozenset({Action.PLAY, Action.PAUSE}), loop is not None,
+                           Track(key, loop.settings.name) if loop else None, None,
+                           loop.settings.audio_format if loop and loop.status is Status.PLAYING else None,
+                           current_item_id=key)
+
+    async def select(self, preset=None):
+        if preset is None:
+            return CommandResult(False, "Select capture with a device ID.")
+        return await self.manager.select_capture(preset)
+
+    async def execute(self, action, position_ms=None):
+        return await self.manager.capture_transport(action)
 
 
 class PlayerController:
@@ -83,14 +110,13 @@ class PlayerController:
         self.sources: dict[str, MediaSource] = {
             "qobuz": qobuz, "radio": RadioMediaSource(manager)
         }
+        if manager.capture_devices:
+            self.sources["capture"] = CaptureMediaSource(manager)
         self._qobuz = qobuz
         self._subscribers = set()
         self._last = None
         self._commands = asyncio.Lock()
         self.volume = VolumeRouter(volume_controllers, volume_target)
-        self._applied_dsp_volume_steps = {}
-        self._volume_adjustment_lock = asyncio.Lock()
-        self._observed_volume_controller = self.volume.selected_name
 
     def get_state(self):
         active = self.manager.active
@@ -128,16 +154,8 @@ class PlayerController:
 
     async def observe(self, interval=.25):
         # Read existing authoritative state at a bounded rate; no extra network
-        # requests and no callbacks on the native audio worker. Reconcile profile
-        # offsets only when automatic/explicit controller availability changes.
+        # requests and no callbacks on the native audio worker.
         while True:
-            selected_volume_controller = self.volume.selected_name
-            if selected_volume_controller != self._observed_volume_controller:
-                self._observed_volume_controller = selected_volume_controller
-                log.debug("Volume controller changed to %s", selected_volume_controller)
-                result = await self.sync_dsp_volume_adjustment()
-                if not result.accepted:
-                    log.warning("DSP volume adjustment unavailable after controller change.")
             self._publish()
             await asyncio.sleep(interval)
 
@@ -169,59 +187,41 @@ class PlayerController:
     async def previous(self): return await self.execute(Action.PREVIOUS)
     async def seek(self, position_ms): return await self.execute(Action.SEEK, position_ms)
 
+    @property
+    def capture_devices(self):
+        return {key: loop.settings.name for key, loop in self.manager.capture_devices.items()}
+
     async def select_source(self, source, preset=None):
         async with self._commands:
             try:
+                if source in self.manager.capture_devices and preset is None:
+                    source, preset = "capture", source
                 adapter = self.sources.get(source)
                 if adapter is None:
+                    if source == "capture":
+                        return CommandResult(False, "No capture devices configured (capture.yaml).")
                     return CommandResult(False, "Unknown source.")
                 return await adapter.select(preset)
             finally:
                 self._publish()
 
-    async def sync_dsp_volume_adjustment(self):
-        async with self._volume_adjustment_lock:
-            return await self._sync_dsp_volume_adjustment()
+    async def save_radio(self, key, name=None):
+        async with self._commands:
+            try:
+                return await self.manager.save_radio(key, name)
+            finally:
+                self._publish()
 
-    async def _sync_dsp_volume_adjustment(self):
-        """Keep profile offsets on the selected backend and remove stale offsets."""
-        dsp = self.manager.dsp
-        desired = dsp.active_volume_adjustment_steps if dsp is not None else 0
-        selected = self.volume.selected_name
-
-        # Remove this profile's offset from any backend that is no longer selected
-        # before applying it elsewhere; otherwise auto-routing could double it.
-        for name, applied in tuple(self._applied_dsp_volume_steps.items()):
-            if name != selected or desired == 0:
-                try:
-                    result = await self.volume.change_on(name, -applied)
-                except Exception as exc:
-                    return CommandResult(False, f"Volume adjustment failed ({type(exc).__name__}).")
-                if not result.accepted:
-                    return result
-                del self._applied_dsp_volume_steps[name]
-
-        if desired == 0:
-            return CommandResult(True)
-        if selected is None:
-            return CommandResult(False, "Volume control is unavailable.")
-        applied = self._applied_dsp_volume_steps.get(selected, 0)
-        delta = desired - applied
-        if delta == 0:
-            return CommandResult(True)
-        try:
-            result = await self.volume.change_on(selected, delta)
-        except Exception as exc:
-            return CommandResult(False, f"Volume adjustment failed ({type(exc).__name__}).")
-        if result.accepted:
-            self._applied_dsp_volume_steps[selected] = desired
-        return result
-
-    async def set_dsp(self, enabled=None, profile=None):
+    async def set_dsp(self, enabled=None, profile=None, component=None):
         async with self._commands:
             dsp = self.manager.dsp
             if dsp is None:
                 return CommandResult(False, "DSP unavailable.")
+            if component is not None:
+                try:
+                    profile, enabled = dsp.component_selection(component, enabled)
+                except ValueError as exc:
+                    return CommandResult(False, str(exc))
             if profile is not None and profile not in dsp.profiles:
                 return CommandResult(False, "Unknown DSP profile.")
             if enabled is None:
@@ -232,13 +232,9 @@ class PlayerController:
             if profile is not None:
                 dsp.selected = profile
             dsp.enabled = enabled
-            volume_result = await self.sync_dsp_volume_adjustment()
             self._publish()
             message = f"DSP: {dsp.active or 'off (bit-perfect bypass)'}"
             log.info("%s", message)
-            if not volume_result.accepted:
-                log.warning("DSP volume adjustment unavailable (%s)", self.volume.target)
-                message += f" · volume adjustment unavailable ({self.volume.target})"
             return CommandResult(True, message)
 
     async def toggle_dsp(self):
