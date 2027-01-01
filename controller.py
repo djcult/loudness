@@ -38,7 +38,9 @@ class Controller:
     async def send(self, message):
         raise NotImplementedError("Controller requires a session transport")
 
-    async def refresh(self):
+    async def refresh(self, reason="unspecified"):
+        log.debug("Queue refresh: reason=%s version=%s current_item=%r rows=%d", reason,
+                  self.version, self.current, len(self.rows))
         self.version = None
         if self.session is not None:
             msg = payload.QConnectMessage(messageType=76)
@@ -102,14 +104,16 @@ class Controller:
             else:
                 change = msg.srvrCtrlActiveRendererChanged
                 rid = change.rendererId if change.HasField("rendererId") else -1
+            log.debug("Renderer change: message=%s previous_item=%r version=%s", kind, self.current, self.version)
             self.active = rid if 0 <= rid < 2**31 else None
             self.current = self.playing = None
             log.info("Active renderer ID: %s", self.active)
-            await self.refresh()
+            await self.refresh(reason=f"renderer message {kind}")
         elif kind == 83:
             add = msg.srvrCtrlAddRenderer
             log.debug("Renderer %s %s", add.rendererId, clean(add.renderer.friendlyName))
         elif kind == 85 and msg.srvrCtrlRemoveRenderer.rendererId == self.active:
+            log.debug("Renderer removed: previous_item=%r version=%s", self.current, self.version)
             self.active = self.current = self.playing = None
             log.info("Active renderer left.")
         elif kind == 82:
@@ -118,6 +122,9 @@ class Controller:
                 state = report.state
                 # Tag 5 is an item ID on current servers despite the old name.
                 item = state.currentQueueIndex if state.HasField("currentQueueIndex") else None
+                log.debug("Renderer state: previous_item=%r item=%r field_present=%s raw_index=%r playing=%s",
+                          self.current, item, state.HasField("currentQueueIndex"),
+                          state.currentQueueIndex, state.playingState)
                 if (item, state.playingState) != (self.current, self.playing):
                     log.debug("%s item %s", common.PlayingState.Name(state.playingState), item)
                 self.current, self.playing = item, state.playingState
@@ -138,24 +145,29 @@ class Controller:
                     return
                 rows = [rows[i] for i in order]
             self.rows, self.version = rows, q.queueVersion
+            ids = [item for item, _ in rows]
+            log.debug("Queue snapshot: version=%d.%d current_item=%r present=%s first_item=%r unique_ids=%s",
+                      self.version.major, self.version.minor, self.current, self.current in ids,
+                      ids[0] if ids else None, len(set(ids)) == len(ids))
             # Keep the mirror current without dumping every track on each update.
             log.debug(f"Queue {self.version.major}.{self.version.minor} · {len(rows)} tracks"
                   f" · shuffle {'on' if q.shuffleMode else 'off'}"
                   f" · autoplay extras {len(q.autoplayTracks)}")
         elif kind == 88:
+            log.debug("Queue rejected: previous_version=%s current_item=%r", self.version, self.current)
             self.version = None
             log.warning("Queue request rejected. Use refresh.")
         elif kind in (89, 91, 92, 93, 94, 95, 96, 102, 103, 104, 105):
             if kind == 105 and self.version == msg.srvrCtrlQueueVersionChanged.queueVersion:
                 return
-            log.debug("Queue changed, requesting snapshot. %s", kind)
+            log.debug("Queue changed: message=%s previous_item=%r version=%s", kind, self.current, self.version)
             self.current = None
-            await self.refresh()
+            await self.refresh(reason=f"queue message {kind}")
     async def command(self, line, api):
         if line == "queue":
             return self.show()
         if line == "refresh":
-            return await self.refresh()
+            return await self.refresh(reason="manual command")
         if line == "titles":
             if self.version is None:
                 return self.show()
@@ -195,6 +207,9 @@ class Controller:
         if action in (Action.NEXT, Action.PREVIOUS):
             ids = [item for item, _ in self.rows]
             if self.version is None or self.current not in ids or len(set(ids)) != len(ids):
+                log.debug("%s rejected: version=%s current_item=%r present=%s rows=%d unique_ids=%s first_item=%r",
+                          action.value, self.version, self.current, self.current in ids, len(ids),
+                          len(set(ids)) == len(ids), ids[0] if ids else None)
                 return CommandResult(False, "No confirmed queue position. Try refresh.")
             target = ids.index(self.current) + (1 if action is Action.NEXT else -1)
             if not 0 <= target < len(ids):
