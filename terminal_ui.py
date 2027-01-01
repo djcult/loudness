@@ -53,7 +53,7 @@ def capture_format(fmt):
     return f"{fmt.sample_rate / 1000:g} kHz / {fmt.source_bits or fmt.bits_per_sample}-bit"
 
 
-def timeline(state, columns, colour=True, phase=0):
+def timeline(state, columns, colour=True, phase=0, reserve_title=False):
     """Build a single width-bounded toolbar from a read-only state snapshot."""
     status = state.status.value
     symbol, shade = {
@@ -81,7 +81,10 @@ def timeline(state, columns, colour=True, phase=0):
     right = f" −{clock(duration - pos)}" if known else " LIVE" if state.source in ("radio", "capture") else ""
     if not track or status not in ("playing", "paused", "loading"):
         return FormattedText([("", fit(f"{symbol} {state.source} · {status}", columns))])
-    width = max(0, min(48, columns - get_cwidth(left + right) - 3))
+    available = columns - get_cwidth(left + right) - 3
+    if reserve_title and title and available >= 24:
+        available -= min(12, get_cwidth(title))
+    width = max(0, min(48, available))
     if width < 4:
         return FormattedText([("", fit(left + right, columns))])
     fragments = [("fg:" + shade if colour else "", left + " ")]
@@ -96,6 +99,23 @@ def timeline(state, columns, colour=True, phase=0):
     if remaining > 3 and title:
         fragments.append(("", " " + fit(title, remaining)))
     return FormattedText(fragments)
+
+
+def now_playing(state, columns, colour=True, phase=0):
+    """Keep the DSP state visible to the right of the playback timeline."""
+    columns = max(0, columns)
+    profile = clean(state.dsp_profile) or "on"
+    label = "DSP: " + (profile if state.dsp_enabled else "off")
+    # Prioritise the setting even on narrow terminals, leaving space for
+    # transport information when possible.
+    label = fit(label, max(min(columns, 12), columns - 16))
+    style = ("fg:#39ef91 bold" if state.dsp_enabled else "fg:#aaaaaa") if colour else ""
+    remaining = columns - get_cwidth(label)
+    if remaining < 3:
+        return FormattedText([(style, label)])
+    parts = list(timeline(state.active, remaining - 2, colour, phase, reserve_title=True))
+    padding = columns - get_cwidth(label) - sum(get_cwidth(value) for _, value in parts)
+    return FormattedText(parts + [("", " " * padding), (style, label)])
 
 
 async def interactive_commands(command, endpoint):
@@ -114,7 +134,7 @@ async def interactive_commands(command, endpoint):
     def toolbar():
         if not endpoint.progress:
             return None
-        return timeline(endpoint.player.get_state().active,
+        return now_playing(endpoint.player.get_state(),
                         max(1, session.app.output.get_size().columns - 1),
                         colour, int(time.monotonic()))
 
