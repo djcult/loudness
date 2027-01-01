@@ -261,11 +261,16 @@ class PlayerController:
             self._applied_dsp_volume_steps[selected] = desired
         return result
 
-    async def set_dsp(self, enabled=None, profile=None):
+    async def set_dsp(self, enabled=None, profile=None, component=None):
         async with self._commands:
             dsp = self.manager.dsp
             if dsp is None:
                 return CommandResult(False, "DSP unavailable.")
+            if component is not None:
+                try:
+                    profile, enabled = dsp.component_selection(component, enabled)
+                except ValueError as exc:
+                    return CommandResult(False, str(exc))
             if profile is not None and profile not in dsp.profiles:
                 return CommandResult(False, "Unknown DSP profile.")
             if enabled is None:

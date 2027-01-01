@@ -3,10 +3,11 @@ import io
 from contextlib import redirect_stdout
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
-from audio.dsp import Band, DspOutput, DspSettings, Profile, load_dsp
+from audio.dsp import Band, Channel, DspOutput, DspSettings, Profile, load_dsp
 from audio.pcm import AlsaError, PcmFormat
 from sources import SourceManager
 from console import Console
@@ -16,6 +17,8 @@ from player_control import PlayerController, QobuzMediaSource
 class DspTest(unittest.TestCase):
     def setUp(self):
         self.settings = load_dsp(Path(__file__).resolve().parents[1] / "config.example/dsp.yaml")
+        self.settings.enabled = False
+        self.settings.selected = "loudness"
         self.fmt = PcmFormat(48000, 2, 32)
 
     def test_bypass_does_not_load_eq_or_copy_bytes(self):
@@ -227,6 +230,165 @@ class DspTest(unittest.TestCase):
 
 
 
+class RoomCorrectionTest(unittest.TestCase):
+    def setUp(self):
+        self.settings = load_dsp(Path(__file__).resolve().parents[1] / "config.example/dsp.yaml")
+
+    def test_default_and_exact_rew_parameters(self):
+        self.assertEqual(self.settings.active, "room")
+        room = self.settings.profiles["room"]
+        self.assertEqual((room.preamp_db, room.volume_adjustment_steps), (0, 0))
+        self.assertEqual(room.filters, ())
+        self.assertEqual((room.left.gain_db, room.right.gain_db), (0, 0))
+        for channel, expected in (
+            (room.left, [(193, -4.2, 5), (233, -4.4, 5), (314, -4.1, 5), (387, -4.5, 5)]),
+            (room.right, [(132.5, -9.5, 3.340), (247, -3.8, 4.775),
+                          (319, -3.3, 4.998), (465, -2.2, 4.974)]),
+        ):
+            self.assertEqual([(b.frequency_hz, b.gain_db, b.q) for b in channel.filters], expected)
+            self.assertTrue(all(b.type == "peak" for b in channel.filters))
+        combo = self.settings.profiles["room+loudness"]
+        self.assertEqual((combo.left, combo.right), (room.left, room.right))
+        loudness = self.settings.profiles["loudness"]
+        self.assertEqual(combo.filters, loudness.filters)
+        self.assertEqual(combo.preamp_db, loudness.preamp_db)
+        self.assertEqual(combo.volume_adjustment_steps, loudness.volume_adjustment_steps)
+
+    def test_legacy_config_and_new_channel_validation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "dsp.yaml"
+            legacy = """enabled: false
+profile: loudness
+profiles:
+  loudness:
+    preamp_db: -6
+    filters: [{type: low_shelf, frequency_hz: 160, gain_db: 6}]
+"""
+            path.write_text(legacy)
+            settings = load_dsp(path)
+            self.assertIsNone(settings.active)
+            self.assertEqual(tuple(settings.profiles), ("loudness",))
+            self.assertEqual(settings.profiles["loudness"].left, Channel())
+            self.assertEqual(settings.profiles["loudness"].right, Channel())
+            with self.assertRaisesRegex(ValueError, "component unavailable"):
+                settings.component_selection("room", True)
+            for bad in ("left: []", "left: {gain_db: 100}", "left: {gain_db: .nan}",
+                        "left: {filters: [{type: peak, frequency_hz: 0, gain_db: -2}]}",
+                        "right: {filters: [{type: peak, frequency_hz: 100, gain_db: -2, q: 0}]}"):
+                path.write_text(legacy + "    " + bad + "\n")
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    load_dsp(path)
+            path.write_text(legacy + "    left: {gain_db: -2}\n")
+            self.assertEqual(load_dsp(path).profiles["loudness"].left.gain_db, -2)
+
+    def test_stereo_response_and_sample_rates(self):
+        import numpy as np
+        from scipy.signal import sosfreqz
+        from audio.eq import Filter, coefficients
+        for rate in (44100, 48000, 96000, 192000):
+            fmt = PcmFormat(rate, 2, 32)
+            # Measure a two-second steady state at the strongest right correction.
+            f = 132.5
+            t = np.arange(2 * rate) / rate
+            tone = np.sin(2 * np.pi * f * t) * 2**26
+            dry = np.column_stack((tone, tone))
+            for name in ("room", "room+loudness"):
+                with self.subTest(rate=rate, profile=name):
+                    profile = self.settings.profiles[name]
+                    wet = Filter(fmt, profile).process(dry)
+                    expected = []
+                    for c in (profile.left, profile.right):
+                        bands = profile.filters + c.filters
+                        _, h = sosfreqz([coefficients(b, rate) for b in bands], worN=[f], fs=rate)
+                        expected.append(20 * np.log10(abs(h[0])) + profile.preamp_db + c.gain_db)
+                    actual = 20 * np.log10(np.sqrt(np.mean(wet[rate:]**2, axis=0)) /
+                                             np.sqrt(np.mean(dry[rate:]**2, axis=0)))
+                    np.testing.assert_allclose(actual, expected, atol=.01)
+                    self.assertGreater(actual[0] - actual[1], 8)
+
+    def test_channel_gain_and_mono_fallback(self):
+        import numpy as np
+        from audio.eq import Filter
+        profile = Profile(-3, (), left=Channel(-2), right=Channel(1))
+        dry = np.full((32, 2), 1000000.)
+        wet = Filter(PcmFormat(48000, 2, 32), profile).process(dry)
+        np.testing.assert_allclose(wet, dry * 10 ** (np.array([-5, -2]) / 20))
+        with self.assertLogs("audio.eq", level="WARNING"):
+            mono = Filter(PcmFormat(48000, 1, 32), profile).process(dry[:, :1])
+        np.testing.assert_allclose(mono, dry[:, :1] * 10 ** (-3 / 20))
+
+    def test_filter_history_and_channel_isolation(self):
+        import numpy as np
+        from audio.eq import EqStream, encode, decode
+        fmt = PcmFormat(44100, 2, 32)
+        rng = np.random.default_rng(3)
+        for name in ("room", "room+loudness"):
+            for active_channel in (0, 1):
+                dry = np.zeros((10000, 2))
+                dry[:, active_channel] = rng.integers(-2**25, 2**25, len(dry))
+                raw = encode(dry, 32)
+                whole = EqStream(fmt, self.settings.profiles, name).process(raw, name)
+                stream = EqStream(fmt, self.settings.profiles, name)
+                parts = [stream.process(raw[i:i+317*8], name) for i in range(0, len(raw), 317*8)]
+                self.assertEqual(whole, b"".join(parts))
+                self.assertTrue(np.all(decode(whole, fmt)[:, 1-active_channel] == 0))
+                self.assertNotEqual(whole, raw)
+
+    def test_room_loudness_transitions_and_bypass(self):
+        import numpy as np
+        from audio.eq import encode
+        pcm = Mock()
+        output = DspOutput(pcm, self.settings)
+        fmt = PcmFormat(48000, 2, 32)
+        output.open(fmt)
+        raw = encode(np.column_stack((np.full(1920, 1000000.),
+                                     np.full(1920, -1000000.))), 32)
+        output.write(raw)
+        self.assertNotEqual(pcm.write.call_args.args[0], raw)
+        for name in ("room+loudness", "loudness", "room"):
+            # Switch partway through the existing fade to exercise interruptions.
+            self.settings.selected = name
+            output.write(raw[:240*8])
+        self.settings.enabled = False
+        output.write(raw)
+        self.assertEqual(pcm.write.call_args.args[0][960*8:], raw[960*8:])
+        self.assertIsNone(output.stream)
+        with patch.dict(sys.modules, {"audio.eq": None}):
+            output.write(raw)
+            self.assertIs(pcm.write.call_args.args[0], raw)
+        pcm.open.assert_called_once_with(fmt)
+        pcm.close.assert_not_called()
+
+    def test_room_correction_preserves_low_bit_depth_precision(self):
+        import numpy as np
+        from audio.eq import encode, decode
+        for rate in (44100, 96000):
+            for bits in (16, 24):
+                pcm = Mock()
+                output = DspOutput(pcm, self.settings)
+                fmt = PcmFormat(rate, 2, bits)
+                output.open(fmt)
+                tone = np.sin(np.arange(rate // 10) * 2 * np.pi * 132.5 / rate) * (2 ** (bits - 3))
+                raw = encode(np.column_stack((tone, tone)), bits)
+                output.write(raw)
+                wet = decode(pcm.write.call_args.args[0], output.format)
+                self.assertTrue(np.any(wet[:, 0] % (1 << (32 - bits))))
+                self.assertTrue(np.any(wet[:, 1] % (1 << (32 - bits))))
+                pcm.open.assert_called_once_with(PcmFormat(rate, 2, 32))
+                output.close()
+
+    def test_channel_gain_has_clipping_monitor(self):
+        import numpy as np
+        from audio.eq import EqStream, encode
+        fmt = PcmFormat(44100, 2, 32)
+        profiles = {"room": Profile(0, (), left=Channel(12))}
+        stream = EqStream(fmt, profiles, "room")
+        raw = encode(np.full((8, 2), 2**30), 32)
+        with self.assertLogs("audio.eq", level="WARNING") as captured:
+            stream.process(raw, "room")
+        self.assertIn("clipped_samples=8", captured.output[0])
+
+
 class DspRoutingTest(unittest.IsolatedAsyncioTestCase):
     async def test_command_works_for_both_sources(self):
         settings = load_dsp(Path(__file__).resolve().parents[1] / "config.example/dsp.yaml")
@@ -234,7 +396,8 @@ class DspRoutingTest(unittest.IsolatedAsyncioTestCase):
         command = AsyncMock()
         service = Mock(get_controller=Mock(return_value=None), transport=command)
         player = PlayerController(manager, QobuzMediaSource(manager, service, lambda: None))
-        await player.set_dsp(enabled=True)
+        self.assertEqual(settings.active, "room")
+        await player.set_dsp(profile="loudness")
         self.assertEqual(settings.active, "loudness")
         manager.active = "radio"
         await player.toggle_dsp()
@@ -245,6 +408,8 @@ class DspRoutingTest(unittest.IsolatedAsyncioTestCase):
     async def test_console_requires_named_profile_or_off(self):
         settings = load_dsp(Path(__file__).resolve().parents[1] / "config.example/dsp.yaml")
         settings.profiles["other"] = Profile(-3, ())
+        settings.enabled = False
+        settings.selected = "loudness"
         manager = SourceManager(Mock(), {}, AsyncMock(), dsp=settings)
         service = Mock(get_controller=Mock(return_value=None), transport=AsyncMock())
         player = PlayerController(manager, QobuzMediaSource(manager, service, lambda: None))
@@ -265,4 +430,41 @@ class DspRoutingTest(unittest.IsolatedAsyncioTestCase):
             await console.command("dsp off")
             self.assertIsNone(settings.active)
             self.assertIn("Use dsp <profile> or dsp off", output.getvalue())
+        service.transport.assert_not_awaited()
+
+    async def test_independent_switches_and_volume_offsets(self):
+        from control_model import CommandResult
+        settings = load_dsp(Path(__file__).resolve().parents[1] / "config.example/dsp.yaml")
+        manager = SourceManager(Mock(), {}, AsyncMock(), dsp=settings)
+        service = Mock(get_controller=Mock(return_value=None), transport=AsyncMock())
+        amp = Mock(available=Mock(return_value=True),
+                   change=AsyncMock(return_value=CommandResult(True)))
+        player = PlayerController(manager, QobuzMediaSource(manager, service, lambda: None),
+                                  {"amplifier": amp}, "amplifier")
+        console = Console(player)
+        with redirect_stdout(io.StringIO()) as output:
+            await player.sync_dsp_volume_adjustment()
+            amp.change.assert_not_awaited()
+            for command, expected, shift in (
+                ("dsp loudness off", "room", 0),
+                ("dsp loudness on", "room+loudness", 1),
+                ("dsp loudness on", "room+loudness", 1),
+                ("dsp room off", "loudness", 1),
+                ("dsp room on", "room+loudness", 1),
+                ("dsp loudness off", "room", 0),
+                ("dsp room off", None, 0),
+                ("dsp room off", None, 0),
+                ("dsp loudness on", "loudness", 1),
+                ("dsp room on", "room+loudness", 1),
+                ("dsp off", None, 0),
+                ("dsp room", "room", 0),
+                ("dsp loudness", "loudness", 1),
+                ("dsp room+loudness", "room+loudness", 1),
+            ):
+                await console.command(command)
+                self.assertEqual(settings.active, expected, command)
+                self.assertEqual(settings.active_volume_adjustment_steps, shift, command)
+            await console.command("dsp status")
+            self.assertIn("DSP: room+loudness", output.getvalue())
+        self.assertEqual([call.args[0] for call in amp.change.await_args_list], [1, -1, 1, -1, 1])
         service.transport.assert_not_awaited()

@@ -215,6 +215,8 @@ async def capture():
                 speaker._build_component_config()
             )
         settings = load_dsp(Path(__file__).resolve().parents[1] / "config.example/dsp.yaml")
+        settings.enabled = False
+        settings.selected = "loudness"
         backend.player.pcm = DspOutput(backend.player.pcm, settings)
         fresh = str(server.make_url("/track"))
         refresh = AsyncMock(return_value=fresh)

@@ -115,7 +115,7 @@ class Console:
         if line in ("titles", "refresh", "session-check"):
             await self.player.qobuz_diagnostic(line)
             return
-        if line == "dsp":
+        if line in ("dsp", "dsp status"):
             console_print(f"DSP: {state.dsp_profile if state.dsp_enabled else 'off (bit-perfect bypass)'}"
                   f" · profiles: {', '.join(state.dsp_profiles)}")
             return
@@ -138,8 +138,11 @@ class Console:
                 result = await self.player.set_dsp(enabled=False)
             elif value in state.dsp_profiles:
                 result = await self.player.set_dsp(profile=value)
+            elif value in ("room on", "room off", "loudness on", "loudness off"):
+                component, action = value.split()
+                result = await self.player.set_dsp(component=component, enabled=action == "on")
             else:
-                console_print("Use dsp <profile> or dsp off. Available profiles:",
+                console_print("Use dsp <profile> or dsp off; dsp room|loudness on|off. Available profiles:",
                       ", ".join(state.dsp_profiles))
                 return
         elif line.startswith("seek "):
@@ -153,7 +156,7 @@ class Console:
             try:
                 action = Action(line)
             except ValueError:
-                console_print("Commands: state, source, qobuz, radio [preset|URL], radio save <id> [name], device [name], queue, play, pause, next, prev, seek <ms>, dsp, dsp <profile|off>, titles, refresh, session-check, display [mode], logs [options], progress [on|off], clear, quit.")
+                console_print("Commands: state, source, qobuz, radio [preset|URL], radio save <id> [name], device [name], queue, play, pause, next, prev, seek <ms>, dsp [status|<profile>|off], dsp room|loudness on|off, titles, refresh, session-check, display [mode], logs [options], progress [on|off], clear, quit.")
                 return
             result = await self.player.execute(action)
         if result.message:

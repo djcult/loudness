@@ -103,16 +103,41 @@ class ClippingMonitor:
         self.last_report = None
 
 
+class ChannelFilter:
+    """Stateful mono SOS chain and gain; samples never cross channels."""
+
+    def __init__(self, rate, channel):
+        self.gain = 10 ** (channel.gain_db / 20)
+        self.sos = np.array([coefficients(b, rate) for b in channel.filters])
+        self.zi = np.zeros((len(self.sos), 2))
+
+    def process(self, samples):
+        wet = samples * self.gain if self.gain != 1. else samples
+        if len(self.sos):
+            wet, self.zi = sosfilt(self.sos, wet, zi=self.zi)
+        return wet
+
+
 class Filter:
     def __init__(self, fmt, profile):
         self.preamp = 10 ** (profile.preamp_db / 20)
         self.sos = np.array([coefficients(b, fmt.sample_rate) for b in profile.filters])
         self.zi = np.zeros((len(self.sos), 2, fmt.channels))
+        self.channels = {}
+        if fmt.channels == 2:
+            for index, channel in enumerate((profile.left, profile.right)):
+                if channel.filters or channel.gain_db:
+                    self.channels[index] = ChannelFilter(fmt.sample_rate, channel)
+        elif any(c.filters or c.gain_db for c in (profile.left, profile.right)):
+            logging.getLogger("audio.eq").warning(
+                "Stereo DSP channel correction skipped for %d-channel PCM", fmt.channels)
 
     def process(self, dry):
         wet = dry * self.preamp
         if len(self.sos):
             wet, self.zi = sosfilt(self.sos, wet, axis=0, zi=self.zi)
+        for index, channel in self.channels.items():
+            wet[:, index] = channel.process(wet[:, index])
         return wet
 
 

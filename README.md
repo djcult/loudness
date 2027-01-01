@@ -59,7 +59,7 @@ control surfaces and backends without coupling them to one another.
 | Source manager | Serialize handovers and ensure only one source owns playback output. |
 | Renderer and audio path | Decode a playable resource, preserve native format where possible, apply optional DSP and write PCM. |
 | Audio backend | Own hardware access and backend-specific format handling. ALSA is the current backend. |
-| Optional processing | Keep DSP bypassed by default; do not add gain or resampling to the bypass path. |
+| Optional processing | Default to the configured room correction profile; keep the bypass path free of gain or resampling. |
 
 ### Qobuz Connect integration
 
@@ -394,9 +394,11 @@ qobuz-proxy. Use a clean shell without unrelated production overrides.
 | `titles` | Resolve titles and artists for the first 30 queue rows; retry missing titles by repeating |
 | `refresh` | Request fresh Qobuz queue and renderer state |
 | `session-check` | Confirm the shared session and renderer activation without printing identifiers |
-| `dsp` | Display DSP state and available profiles |
+| `dsp` / `dsp status` | Display DSP state and available profiles |
 | `dsp off` | Disable DSP (bit-perfect bypass) |
-| `dsp <profile>` | Select and enable a named DSP profile (e.g. `dsp loudness`) |
+| `dsp room on` / `dsp room off` | Enable or disable room correction independently of loudness |
+| `dsp loudness on` / `dsp loudness off` | Enable or disable loudness independently of room correction |
+| `dsp <profile>` | Select an exclusive named profile (e.g. `dsp room`, `dsp loudness`, `dsp room+loudness`) |
 | `quit` | Shut down both controller and renderer and release audio |
 
 Automatic queue updates print only a short summary; use `queue`, `qobuz queue` or
@@ -576,11 +578,21 @@ does not establish that the renderer received a Play command.
 
 ### DSP profiles
 
-The default is bit-perfect bypass. The supplied loudness filter is the current tuned profile.
+The supplied configuration starts with room correction enabled and loudness
+disabled. The room profile contains the independent left and right REW
+peaking filters measured at the centre listening position on 1 January 2027.
+These filters are specific to that room and system; remeasure or replace them
+for a different installation. The existing tuned loudness shelves are unchanged.
+
+If upgrading an existing installation, `config/dsp.yaml` is not overwritten.
+Copy the `room:` profile from [config.example/dsp.yaml](config.example/dsp.yaml)
+into the existing `profiles:` mapping, and set the top-level `enabled: true`
+and `profile: room`. Preserve your existing loudness and other profiles.
 
 A profile may define a signed integer `volume_adjustment_steps` from −50 to +50.
 These are increments from the selected volume controller, not decibels. Enabling
-that profile applies its configured offset; disabling DSP means zero. Switching
+that profile applies its configured offset; disabling DSP means zero. When
+room and loudness are both active, their volume offsets are added. Switching
 profiles applies only the difference: moving from +3 to −1 sends −4 steps, and
 turning DSP off from −1 sends +1. If no selected volume backend is available,
 DSP still changes and the command reports that the volume adjustment was not
@@ -592,8 +604,8 @@ backend is available again. The IR-Droid amplifier backend is available when ena
 `config/infrared.yaml`; Qobuz volume remains fixed in this build.
 
 ```yaml
-enabled: false
-profile: loudness
+enabled: true
+profile: room
 profiles:
   loudness:
     volume_adjustment_steps: 1
@@ -607,18 +619,47 @@ profiles:
         frequency_hz: 3500
         gain_db: 1.0
         slope: 0.5
+  room:
+    volume_adjustment_steps: 0
+    preamp_db: 0.0
+    filters: []
+    left:
+      gain_db: 0.0
+      filters:
+        - {type: peak, frequency_hz: 193.0, gain_db: -4.2, q: 5.000}
+        - {type: peak, frequency_hz: 233.0, gain_db: -4.4, q: 5.000}
+        - {type: peak, frequency_hz: 314.0, gain_db: -4.1, q: 5.000}
+        - {type: peak, frequency_hz: 387.0, gain_db: -4.5, q: 5.000}
+    right:
+      gain_db: 0.0
+      filters:
+        - {type: peak, frequency_hz: 132.5, gain_db: -9.5, q: 3.340}
+        - {type: peak, frequency_hz: 247.0, gain_db: -3.8, q: 4.775}
+        - {type: peak, frequency_hz: 319.0, gain_db: -3.3, q: 4.998}
+        - {type: peak, frequency_hz: 465.0, gain_db: -2.2, q: 4.974}
 ```
+
+A profile can define common `filters`, plus optional `left` and `right` mappings with
+their own `filters` and `gain_db` channel trims (default 0 dB, range −24 to
++24 dB). Channel-specific processing applies only to stereo PCM; for other
+channel counts it is skipped with a warning, and common processing remains
+active. When both `room` and `loudness` are configured, the engine derives
+`room+loudness` automatically with summed preamps, summed channel gains and
+cascaded filters. Do not define that derived profile separately.
 
 Additional profiles can cascade multiple `low_shelf`, `high_shelf` and
 `peak` filters (peaks accept `q`, shelves accept `slope`). Coefficients are
 computed at the source sample rate; frequency must be below Nyquist. The
-DSP stage performs float64 SOS filtering, rounds and saturates to signed
-32-bit PCM, and preserves filter history across compatible gapless joins.
+DSP stage applies the preamp and common SOS filters, then independent stereo
+channel filters and trims, all in float64. It rounds and saturates to signed
+32-bit PCM only once, and preserves filter history across compatible gapless
+joins.
 The 32-bit output retains sub-16-bit precision from the preamp and EQ rather
 than quantizing back to the original source depth. No dither is applied.
-Use sufficient negative preamp to limit clipping. Peak transients may still
-clip. The shared DSP stage detects sample clipping immediately before integer
-saturation and records a WARNING with profile, rate, clipped sample count and
+Use sufficient negative preamp to limit clipping. The supplied room profile
+has cuts only and zero preamp attenuation; its transients may still clip.
+The combined profile retains the loudness profile's −6 dB preamp. The shared
+DSP stage detects sample clipping immediately before integer saturation and records a WARNING with profile, rate, clipped sample count and
 pre-clamp peak in dBFS. The first event is immediate; repeated overflows are
 aggregated at five-second intervals and pending counts are flushed on DSP
 profile changes or PCM close. This is sample-peak monitoring, not intersample
@@ -630,9 +671,14 @@ changing the PCM rate or format. The fully bypassed path forwards existing
 S32 bytes unchanged or left-aligns narrower samples by zero-padding, without
 importing NumPy/SciPy or running filters. The first activation can take longer
 while the libraries load. A new PCM handle resets filter state.
-The profile applies equally to radio and Qobuz. Use `dsp loudness` to enable
-it, `dsp off` to bypass and `dsp` to show status. Runtime changes do not rewrite
-configuration; `profile` selects the default profile at startup and
+The profiles apply equally to radio, Qobuz and PCM capture. Use
+`dsp loudness on` to add loudness to the room correction and
+`dsp loudness off` to remove it without disabling room correction.
+`dsp room on` and `dsp room off` independently control room correction.
+The original `dsp <profile>` command still selects an exclusive profile;
+`dsp loudness` selects loudness alone. Use `dsp off` for sample-exact
+bypass and `dsp status` to show the active profile. Runtime changes do not
+rewrite configuration; `profile` selects the default profile at startup and
 `enabled: true` activates it immediately.
 
 ### Logging and diagnostics

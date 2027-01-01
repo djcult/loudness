@@ -1,6 +1,7 @@
-# Default bypass keeps Qobuz PCM bit-perfect. Enable at runtime with dsp loudness.
-enabled: false
-profile: loudness
+# Default: independent stereo room correction; loudness is off.
+# Use dsp off for sample-exact bypass.
+enabled: true
+profile: room
 profiles:
   loudness:
     # Optional source volume-button steps while this profile is active.
@@ -15,3 +16,23 @@ profiles:
         frequency_hz: 3500
         gain_db: 1.0
         slope: 0.5
+  room:
+    # REW Generic EQ, 1 Jan 2027, centre listening position (45–500 Hz).
+    # Cuts only; monitor transients and add headroom if needed.
+    volume_adjustment_steps: 0
+    preamp_db: 0.0
+    filters: []
+    left:
+      gain_db: 0.0
+      filters:
+        - {type: peak, frequency_hz: 193.0, gain_db: -4.2, q: 5.000}
+        - {type: peak, frequency_hz: 233.0, gain_db: -4.4, q: 5.000}
+        - {type: peak, frequency_hz: 314.0, gain_db: -4.1, q: 5.000}
+        - {type: peak, frequency_hz: 387.0, gain_db: -4.5, q: 5.000}
+    right:
+      gain_db: 0.0
+      filters:
+        - {type: peak, frequency_hz: 132.5, gain_db: -9.5, q: 3.340}
+        - {type: peak, frequency_hz: 247.0, gain_db: -3.8, q: 4.775}
+        - {type: peak, frequency_hz: 319.0, gain_db: -3.3, q: 4.998}
+        - {type: peak, frequency_hz: 465.0, gain_db: -2.2, q: 4.974}
