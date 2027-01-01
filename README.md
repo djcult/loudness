@@ -228,7 +228,10 @@ uses a dark background and the station name.
 When playback stops and metadata is absent the display clears.
 
 Image download/decode and HID rendering are independent of PCM playback.
-A failed or absent device leaves playback running; restart to retry.
+A failed or absent device leaves playback running. The display retries every
+five seconds with a fresh HID connection, restores the current player state and
+display mode, and checks the connection even when artwork is static. Transport
+errors include the failing operation and available HID error detail in diagnostics.
 Use the existing udev permissions for the Stream Deck.
 The brightness is 50%; the default animation target is 24 FPS. The launcher creates
 `config/streamdeck.yaml` if missing; change the pauses, target frame rate, speed or title colour and restart:

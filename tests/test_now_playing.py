@@ -4,7 +4,7 @@ import importlib.util
 import unittest
 import tempfile
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from control_model import PlayerState, SourceState, Status, Track
 from streamdeck_endpoint import run_streamdeck, DeckOutput
@@ -21,12 +21,16 @@ def state(title, url="", source="qobuz"):
 class Player:
     def __init__(self):
         self.events = asyncio.Queue(maxsize=1)
+        self.latest = None
 
     @asynccontextmanager
     async def subscribe(self):
+        if self.latest is not None and self.events.empty():
+            self.events.put_nowait(self.latest)
         yield self.events
 
     def publish(self, snapshot):
+        self.latest = snapshot
         if self.events.full():
             self.events.get_nowait()
         self.events.put_nowait(snapshot)
@@ -321,8 +325,91 @@ class EndpointTest(unittest.IsolatedAsyncioTestCase):
                 await asyncio.gather(task, return_exceptions=True)
         output.close.assert_called_once()
 
-    async def test_missing_device_is_nonfatal(self):
-        output = Mock()
-        output.open.side_effect = RuntimeError("No device")
-        await run_streamdeck(Player(), output)
-        output.close.assert_called_once()
+    async def until(self, predicate):
+        async def wait():
+            while not predicate():
+                await asyncio.sleep(.005)
+        await asyncio.wait_for(wait(), 2)
+
+    async def test_missing_device_retries_with_fresh_handle_and_restores_state(self):
+        from StreamDeck.Transport.Transport import TransportError
+        player = Player()
+        player.display_mode = "spectrum_title"
+        player.next = AsyncMock()
+        player.publish(state("Current track"))
+        missing, interrupted, recovered = Mock(), Mock(), Mock()
+        missing.open.side_effect = TransportError("Could not open HID device.")
+        interrupted.show.side_effect = TransportError("Failed to write out report (-1)")
+        with patch("streamdeck_endpoint.DeckOutput",
+                   side_effect=[missing, interrupted, recovered]) as create, patch(
+                       "streamdeck_endpoint.RECONNECT_SECONDS", .01), self.assertLogs(
+                           "loudness.streamdeck", level="INFO") as logs:
+            task = asyncio.create_task(run_streamdeck(player))
+            try:
+                await self.until(lambda: recovered.show.called)
+                self.assertFalse(task.done())
+                self.assertEqual(create.call_count, 3)
+                missing.close.assert_called_once()
+                interrupted.close.assert_called_once()
+                recovered.set_mode.assert_called_once_with("spectrum_title")
+                self.assertEqual(recovered.show.call_args.args[0][1], "Current track")
+                # Ignore a queued callback from the previous handle and accept
+                # button presses from the freshly registered callback.
+                interrupted.set_key_handler.call_args.args[0](2, True)
+                recovered.set_key_handler.call_args.args[0](2, True)
+                await self.until(lambda: player.next.await_count == 1)
+                player.next.assert_awaited_once()
+                self.assertTrue(any("Failed to write out report (-1)" in line
+                                    and "render/write" in line for line in logs.output))
+                self.assertTrue(any("Could not open HID device" in line
+                                    and "during open" in line for line in logs.output))
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+        recovered.close.assert_called_once()
+
+    async def test_health_check_recovers_static_display_and_cancel_stops_retry(self):
+        from StreamDeck.Transport.Transport import TransportError
+        player = Player()
+        # No current track, so startup screen remains static without writes.
+        stale, recovered = Mock(), Mock()
+        stale.check_connection.side_effect = TransportError("HID handle closed")
+        with patch("streamdeck_endpoint.RECONNECT_SECONDS", .01), patch(
+                "streamdeck_endpoint.HEALTH_CHECK_SECONDS", .01), patch(
+                "streamdeck_endpoint.DeckOutput", side_effect=[stale, recovered]):
+            task = asyncio.create_task(run_streamdeck(player))
+            try:
+                await self.until(lambda: recovered.open.called)
+                stale.show.assert_not_called()
+                stale.close.assert_called_once()
+                self.assertFalse(task.done())
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+        recovered.close.assert_called_once()
+
+        missing = Mock()
+        missing.open.side_effect = TransportError("No compatible 15-key Stream Deck")
+        with patch("streamdeck_endpoint.RECONNECT_SECONDS", 60):
+            task = asyncio.create_task(run_streamdeck(player, missing))
+            try:
+                await self.until(lambda: missing.close.called)
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+        missing.open.assert_called_once()
+        missing.close.assert_called_once()
+
+    def test_health_check_detects_closed_or_detached_handle(self):
+        from StreamDeck.Transport.Transport import TransportError
+        output = DeckOutput()
+        output.deck = Mock()
+        output.deck.is_open.return_value = False
+        with self.assertRaisesRegex(TransportError, "handle closed"):
+            output.check_connection()
+        output.deck.is_open.return_value = True
+        output.deck.connected.return_value = False
+        with self.assertRaisesRegex(TransportError, "no longer connected"):
+            output.check_connection()
+        output.deck.connected.return_value = True
+        output.check_connection()
