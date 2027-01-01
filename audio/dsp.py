@@ -28,7 +28,6 @@ class Channel:
 class Profile:
     preamp_db: float
     filters: tuple[Band, ...]
-    volume_adjustment_steps: int = 0
     left: Channel = Channel()
     right: Channel = Channel()
 
@@ -41,7 +40,6 @@ def combine_profiles(room: Profile, loudness: Profile) -> Profile:
     return Profile(
         room.preamp_db + loudness.preamp_db,
         room.filters + loudness.filters,
-        room.volume_adjustment_steps + loudness.volume_adjustment_steps,
         combine_channel(room.left, loudness.left),
         combine_channel(room.right, loudness.right),
     )
@@ -72,10 +70,6 @@ class DspSettings:
     @property
     def active(self):
         return self.selected if self.enabled else None
-
-    @property
-    def active_volume_adjustment_steps(self):
-        return self.profiles[self.selected].volume_adjustment_steps if self.enabled else 0
 
     def component_selection(self, component, enabled):
         """Resolve an independent room/loudness toggle to the existing profile API."""
@@ -125,12 +119,9 @@ def load_dsp(path: Path):
     for name, profile in data["profiles"].items():
         if not isinstance(name, str) or not name or name in ("on", "off", "toggle") or name != name.lower() or " " in name:
             raise ValueError("Use lowercase single-word profile names")
-        adjustment = profile.get("volume_adjustment_steps", 0)
-        if type(adjustment) is not int or not -50 <= adjustment <= 50:
-            raise ValueError("volume_adjustment_steps must be an integer between -50 and 50")
         profiles[name] = Profile(
             number(profile.get("preamp_db", 0), -60, 0, "preamp_db"),
-            load_bands(profile.get("filters", ())), adjustment,
+            load_bands(profile.get("filters", ())),
             load_channel(profile, "left"), load_channel(profile, "right"),
         )
     settings = DspSettings(profiles, data["profile"], data.get("enabled", False))

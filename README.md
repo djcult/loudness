@@ -151,7 +151,7 @@ option; PyAV is the default and radio always uses PyAV.
 | Live capture | Named ALSA inputs through the shared PCM/DSP and spectrum path, with optional digital gain. |
 | Renderer and playback | PyAV resource decoding, seeking and gapless handling are implemented; continue testing unusual formats and queue changes. |
 | Audio backend | ALSA S32_LE output is the current backend. Additional backends remain future work. |
-| DSP | Native-rate filters, profiles, live transitions and profile volume-step offsets are implemented. Confirm cost and adjustment behaviour on the Pi. |
+| DSP | Native-rate filters, profiles and live transitions are implemented. Confirm processing cost on the Pi. |
 | Control surfaces | Console and Stream Deck display/transport are implemented. IR-Droid amplifier volume sending is optional; IR receiving and web/API control remain future work. |
 | Local files | PyAV file decoding and seeking work; browsing, a file queue and source adapter remain to be implemented. |
 | Deployment | MVP launcher is available. Service configuration, long-running resilience and observability remain. |
@@ -313,7 +313,7 @@ Restart the MVP to reload edited YAML.
 | `config/radio.yaml` ([example](config.example/radio.yaml)) | Radio station IDs, names, stream URLs, optional artwork/buffering and order |
 | `config/capture.yaml` ([example](config.example/capture.yaml)) | Optional named ALSA live inputs and per-device digital gain |
 | `config/streamdeck.yaml` ([example](config.example/streamdeck.yaml)) | Display, spectrum and volume routing settings |
-| `config/dsp.yaml` ([example](config.example/dsp.yaml)) | DSP profiles, volume step offsets and enabled-by-default flag |
+| `config/dsp.yaml` ([example](config.example/dsp.yaml)) | DSP profiles, preamps, channel trims and enabled-by-default flag |
 | `config/infrared.yaml` ([example](config.example/infrared.yaml)) | Optional IR-Droid transmitter device and RC-5 volume codes |
 | `config/logging.yaml` ([example](config.example/logging.yaml)) | Console and diagnostic file log levels, colours, rotation and component overrides |
 | `~/.local/state/loudness/credentials.json` | Cached sign-in managed by qobuz-proxy (uses `$XDG_STATE_HOME/loudness` if set) |
@@ -589,26 +589,16 @@ Copy the `room:` profile from [config.example/dsp.yaml](config.example/dsp.yaml)
 into the existing `profiles:` mapping, and set the top-level `enabled: true`
 and `profile: room`. Preserve your existing loudness and other profiles.
 
-A profile may define a signed integer `volume_adjustment_steps` from −50 to +50.
-These are increments from the selected volume controller, not decibels. Enabling
-that profile applies its configured offset; disabling DSP means zero. When
-room and loudness are both active, their volume offsets are added. Switching
-profiles applies only the difference: moving from +3 to −1 sends −4 steps, and
-turning DSP off from −1 sends +1. If no selected volume backend is available,
-DSP still changes and the command reports that the volume adjustment was not
-applied. While DSP is active, controller availability changes trigger
-reconciliation: the old backend's offset is removed before the new backend gets
-the active profile's offset. If the old backend is unavailable, the new offset
-is held back to avoid double adjustment; it can be reconciled when the old
-backend is available again. The IR-Droid amplifier backend is available when enabled in
-`config/infrared.yaml`; Qobuz volume remains fixed in this build.
+DSP changes leave the amplifier volume unchanged. The configured digital
+`preamp_db` controls headroom; manual volume controls remain available
+independently of DSP. Remove any legacy `volume_adjustment_steps` entries
+from your existing DSP configuration; they are ignored.
 
 ```yaml
 enabled: true
 profile: room
 profiles:
   loudness:
-    volume_adjustment_steps: 1
     preamp_db: -6.0
     filters:
       - type: low_shelf
@@ -620,7 +610,6 @@ profiles:
         gain_db: 1.0
         slope: 0.5
   room:
-    volume_adjustment_steps: 0
     preamp_db: 0.0
     filters: []
     left:
@@ -645,7 +634,8 @@ their own `filters` and `gain_db` channel trims (default 0 dB, range −24 to
 channel counts it is skipped with a warning, and common processing remains
 active. When both `room` and `loudness` are configured, the engine derives
 `room+loudness` automatically with summed preamps, summed channel gains and
-cascaded filters. Do not define that derived profile separately.
+cascaded filters. For example, room at −2 dB and loudness at −4 dB produce
+a combined preamp of −6 dB. Do not define that derived profile separately.
 
 Additional profiles can cascade multiple `low_shelf`, `high_shelf` and
 `peak` filters (peaks accept `q`, shelves accept `slope`). Coefficients are
@@ -658,7 +648,7 @@ The 32-bit output retains sub-16-bit precision from the preamp and EQ rather
 than quantizing back to the original source depth. No dither is applied.
 Use sufficient negative preamp to limit clipping. The supplied room profile
 has cuts only and zero preamp attenuation; its transients may still clip.
-The combined profile retains the loudness profile's −6 dB preamp. The shared
+With the supplied defaults, the combined preamp is −6 dB. The shared
 DSP stage detects sample clipping immediately before integer saturation and records a WARNING with profile, rate, clipped sample count and
 pre-clamp peak in dBFS. The first event is immediate; repeated overflows are
 aggregated at five-second intervals and pending counts are flushed on DSP

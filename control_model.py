@@ -122,16 +122,10 @@ class VolumeRouter:
     def available(self):
         return self.selected is not None
 
-    async def change_on(self, name, steps):
-        controller = self.controllers.get(name)
-        if not self._available(controller):
-            return CommandResult(False, f"Volume controller unavailable: {name}.")
+    async def change(self, steps):
+        controller = self.selected
+        if controller is None:
+            return CommandResult(False, "Volume control is unavailable.")
         if type(steps) is not int or steps == 0:
             return CommandResult(False, "Volume change must be a non-zero integer.")
         return await controller.change(steps)
-
-    async def change(self, steps):
-        name = self.selected_name
-        if name is None:
-            return CommandResult(False, "Volume control is unavailable.")
-        return await self.change_on(name, steps)

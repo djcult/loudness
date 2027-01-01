@@ -122,9 +122,6 @@ async def run(args):
                               volume_target=volume_target)
     player.spectrum = spectrum
     player.display_mode = display_mode
-    volume_result = await player.sync_dsp_volume_adjustment()
-    if not volume_result.accepted and dsp.active_volume_adjustment_steps:
-        log.warning("DSP volume adjustment unavailable (%s).", volume_target)
     log.info("DSP: %s", dsp.active or "off (bit-perfect bypass)")
     if sys.stdin.isatty():
         console_print("Sources: qobuz, radio <preset|URL>, radio save <id> [name], radio" + (", device " + "|".join(captures) if captures else "")

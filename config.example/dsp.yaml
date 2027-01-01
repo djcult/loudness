@@ -4,8 +4,6 @@ enabled: true
 profile: room
 profiles:
   loudness:
-    # Optional source volume-button steps while this profile is active.
-    volume_adjustment_steps: 1
     preamp_db: -6.0
     filters:
       - type: low_shelf
@@ -19,7 +17,6 @@ profiles:
   room:
     # REW Generic EQ, 1 Jan 2027, centre listening position (45–500 Hz).
     # Cuts only; monitor transients and add headroom if needed.
-    volume_adjustment_steps: 0
     preamp_db: 0.0
     filters: []
     left:

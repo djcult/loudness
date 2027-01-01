@@ -237,7 +237,7 @@ class RoomCorrectionTest(unittest.TestCase):
     def test_default_and_exact_rew_parameters(self):
         self.assertEqual(self.settings.active, "room")
         room = self.settings.profiles["room"]
-        self.assertEqual((room.preamp_db, room.volume_adjustment_steps), (0, 0))
+        self.assertEqual(room.preamp_db, 0)
         self.assertEqual(room.filters, ())
         self.assertEqual((room.left.gain_db, room.right.gain_db), (0, 0))
         for channel, expected in (
@@ -252,7 +252,32 @@ class RoomCorrectionTest(unittest.TestCase):
         loudness = self.settings.profiles["loudness"]
         self.assertEqual(combo.filters, loudness.filters)
         self.assertEqual(combo.preamp_db, loudness.preamp_db)
-        self.assertEqual(combo.volume_adjustment_steps, loudness.volume_adjustment_steps)
+
+    def test_combined_preamp_and_legacy_volume_keys(self):
+        import numpy as np
+        from audio.eq import Filter
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "dsp.yaml"
+            path.write_text("""enabled: true
+profile: room
+profiles:
+  room:
+    preamp_db: -2
+    volume_adjustment_steps: 1
+    filters: []
+  loudness:
+    preamp_db: -4
+    volume_adjustment_steps: 2
+    filters: []
+""")
+            settings = load_dsp(path)
+        self.assertEqual(settings.active, "room")
+        combined = settings.profiles["room+loudness"]
+        self.assertEqual(combined.preamp_db, -6)
+        self.assertFalse(hasattr(combined, "volume_adjustment_steps"))
+        dry = np.full((32, 2), 1000000.)
+        wet = Filter(PcmFormat(48000, 2, 32), combined).process(dry)
+        np.testing.assert_allclose(wet, dry * 10 ** (-6 / 20))
 
     def test_legacy_config_and_new_channel_validation(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -432,7 +457,7 @@ class DspRoutingTest(unittest.IsolatedAsyncioTestCase):
             self.assertIn("Use dsp <profile> or dsp off", output.getvalue())
         service.transport.assert_not_awaited()
 
-    async def test_independent_switches_and_volume_offsets(self):
+    async def test_independent_switches_do_not_change_volume(self):
         from control_model import CommandResult
         settings = load_dsp(Path(__file__).resolve().parents[1] / "config.example/dsp.yaml")
         manager = SourceManager(Mock(), {}, AsyncMock(), dsp=settings)
@@ -443,28 +468,44 @@ class DspRoutingTest(unittest.IsolatedAsyncioTestCase):
                                   {"amplifier": amp}, "amplifier")
         console = Console(player)
         with redirect_stdout(io.StringIO()) as output:
-            await player.sync_dsp_volume_adjustment()
-            amp.change.assert_not_awaited()
-            for command, expected, shift in (
-                ("dsp loudness off", "room", 0),
-                ("dsp loudness on", "room+loudness", 1),
-                ("dsp loudness on", "room+loudness", 1),
-                ("dsp room off", "loudness", 1),
-                ("dsp room on", "room+loudness", 1),
-                ("dsp loudness off", "room", 0),
-                ("dsp room off", None, 0),
-                ("dsp room off", None, 0),
-                ("dsp loudness on", "loudness", 1),
-                ("dsp room on", "room+loudness", 1),
-                ("dsp off", None, 0),
-                ("dsp room", "room", 0),
-                ("dsp loudness", "loudness", 1),
-                ("dsp room+loudness", "room+loudness", 1),
+            for command, expected in (
+                ("dsp loudness off", "room"),
+                ("dsp loudness on", "room+loudness"),
+                ("dsp loudness on", "room+loudness"),
+                ("dsp room off", "loudness"),
+                ("dsp room on", "room+loudness"),
+                ("dsp loudness off", "room"),
+                ("dsp room off", None),
+                ("dsp room off", None),
+                ("dsp loudness on", "loudness"),
+                ("dsp room on", "room+loudness"),
+                ("dsp off", None),
+                ("dsp room", "room"),
+                ("dsp loudness", "loudness"),
+                ("dsp room+loudness", "room+loudness"),
             ):
                 await console.command(command)
                 self.assertEqual(settings.active, expected, command)
-                self.assertEqual(settings.active_volume_adjustment_steps, shift, command)
             await console.command("dsp status")
             self.assertIn("DSP: room+loudness", output.getvalue())
-        self.assertEqual([call.args[0] for call in amp.change.await_args_list], [1, -1, 1, -1, 1])
+        amp.change.assert_not_awaited()
         service.transport.assert_not_awaited()
+
+        # Changing backend availability while DSP is active must not trigger
+        # any automatic compensation. Manual volume still works when available.
+        observer = asyncio.create_task(player.observe(.001))
+        try:
+            await asyncio.sleep(.01)
+            amp.available.return_value = False
+            await asyncio.sleep(.01)
+            self.assertFalse(player.volume_available)
+            self.assertFalse((await player.change_volume(1)).accepted)
+            amp.available.return_value = True
+            await asyncio.sleep(.01)
+            self.assertTrue(player.volume_available)
+            amp.change.assert_not_awaited()
+            self.assertTrue((await player.change_volume(-1)).accepted)
+            amp.change.assert_awaited_once_with(-1)
+        finally:
+            observer.cancel()
+            await asyncio.gather(observer, return_exceptions=True)
