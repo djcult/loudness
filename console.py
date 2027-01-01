@@ -58,6 +58,23 @@ class Console:
         self.progress = True
 
     async def command(self, line):
+        # Commands and preset IDs are case-insensitive; URL paths and names are not.
+        line = line.strip()
+        parts = line.split(maxsplit=2)
+        if parts and parts[0].lower() == "radio" and len(parts) > 1:
+            if parts[1].lower() == "save" and len(parts) > 2:
+                args = parts[2].split(maxsplit=1)
+                result = await self.player.save_radio(args[0].lower(), args[1] if len(args) > 1 else None)
+                if result.message:
+                    console_print(result.message)
+                return
+            if parts[1].lower() == "save" and len(parts) == 2:
+                console_print("Use radio save <id> [name].")
+                return
+            value = line.split(maxsplit=1)[1]
+            line = "radio " + (value if "://" in value else value.lower())
+        else:
+            line = line.lower()
         if line in ("progress", "progress on", "progress off"):
             if line != "progress":
                 self.progress = line.endswith("on")
@@ -99,9 +116,6 @@ class Console:
             await self.player.qobuz_diagnostic(line)
             return
         if line == "dsp":
-            if state.active.source == "capture" and not getattr(getattr(getattr(self.player, "manager", None), "capture", None), "supports_dsp", False):
-                console_print("DSP: bypassed by capture (configured profile retained).")
-                return
             console_print(f"DSP: {state.dsp_profile if state.dsp_enabled else 'off (bit-perfect bypass)'}"
                   f" · profiles: {', '.join(state.dsp_profiles)}")
             return
@@ -139,7 +153,7 @@ class Console:
             try:
                 action = Action(line)
             except ValueError:
-                console_print("Commands: state, source, qobuz, radio, device [name], queue, play, pause, next, prev, seek <ms>, dsp, dsp <profile|off>, titles, refresh, session-check, display [mode], logs [options], progress [on|off], clear, quit.")
+                console_print("Commands: state, source, qobuz, radio [preset|URL], radio save <id> [name], device [name], queue, play, pause, next, prev, seek <ms>, dsp, dsp <profile|off>, titles, refresh, session-check, display [mode], logs [options], progress [on|off], clear, quit.")
                 return
             result = await self.player.execute(action)
         if result.message:
@@ -163,8 +177,8 @@ async def read_plain_commands(command):
             line = await reader.readline()
             if not line:
                 return False
-            cmd = line.decode().strip().lower()
-            if cmd == "quit":
+            cmd = line.decode().strip()
+            if cmd.lower() == "quit":
                 return True
             await command(cmd)
         return False

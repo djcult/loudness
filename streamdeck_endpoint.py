@@ -428,10 +428,7 @@ async def run_streamdeck(player, output=None, config_path=None):
                                               getattr(player, "volume_available", False))
                 if mode != "now_playing":
                     tap = getattr(player, "spectrum", None)
-                    # PyAV capture traverses the tap; alsaloop bypasses it.
-                    capture = getattr(getattr(player, "manager", None), "capture", None)
-                    bypass = identity and identity[0] == "capture" and not getattr(capture, "supports_dsp", False)
-                    levels = tap.levels() if tap and not bypass else (0,) * 5
+                    levels = tap.levels() if tap else (0,) * 5
                     await native_call(output.show, (levels, title), artwork, loop.time() - started)
                 else:
                     await native_call(output.show, title, artwork, loop.time() - started)

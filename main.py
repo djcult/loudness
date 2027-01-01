@@ -10,7 +10,7 @@ from qobuz import QobuzSource, create_app, loudness_factory
 from audio.pcm import AlsaPcm
 from audio.dsp import DspOutput, load_dsp
 from sources import SourceManager, load_stations
-from capture import CaptureLoop, capture_settings
+from capture import capture_settings
 from player_control import PlayerController, QobuzMediaSource
 from console import Console, read_commands
 from console_output import console_print
@@ -102,8 +102,7 @@ async def run(args):
             log.warning("Spectrum unavailable (%s); playback continues.", type(exc).__name__)
     pcm = DspOutput(output, dsp)
     from audio.capture_input import PyavCapture
-    captures = {key: (PyavCapture(settings, pcm) if settings.backend == "pyav"
-                      else CaptureLoop(settings, device)) for key, settings in
+    captures = {key: PyavCapture(settings, pcm) for key, settings in
                 capture_settings(args.config.with_name("capture.yaml"), args.capture_config).items()}
     def renderer_session():
         for speaker in app._speakers:
@@ -112,7 +111,7 @@ async def run(args):
                 return handler, handler._generation
         return None
 
-    sources = SourceManager(pcm, load_stations(args.radio), stop_qobuz, renderer_session, dsp, captures)
+    sources = SourceManager(pcm, load_stations(args.radio), stop_qobuz, renderer_session, dsp, captures, radio_config=args.radio)
     def backend():
         return next((speaker._backend for speaker in app._speakers
                      if isinstance(speaker._backend, QobuzSource)), None)
@@ -128,7 +127,7 @@ async def run(args):
         log.warning("DSP volume adjustment unavailable (%s).", volume_target)
     log.info("DSP: %s", dsp.active or "off (bit-perfect bypass)")
     if sys.stdin.isatty():
-        console_print("Sources: qobuz, radio <preset>, radio" + (", device " + "|".join(captures) if captures else "")
+        console_print("Sources: qobuz, radio <preset|URL>, radio save <id> [name], radio" + (", device " + "|".join(captures) if captures else "")
                       + ", source, state. Type logs for logging status.")
     with loudness_factory(app, args.device, args.decoder, sources), install_dual_role():
         await orchestrate(app, player, interactive=sys.stdin.isatty(), sources=sources,

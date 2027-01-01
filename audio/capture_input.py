@@ -1,4 +1,4 @@
-"""Experimental direct PCM capture using PyAV and the shared DSP output."""
+"""Direct PCM capture using PyAV and the shared DSP output."""
 import asyncio
 import logging
 import os
@@ -35,8 +35,6 @@ def capture_blocks(settings):
 
 
 class PyavCapture:
-    supports_dsp = True
-
     def __init__(self, settings, pcm):
         self.settings = settings
         self.pcm = pcm

@@ -1,7 +1,6 @@
 # Copy to config/capture.yaml to enable these named live capture inputs.
 devices:
   fm1:
-    backend: alsaloop # Set pyav to enable experimental shared DSP capture
     name: "fm1"
     capture_device: "hw:FM1,0"
     sample_rate: 44100

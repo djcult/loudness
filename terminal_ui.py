@@ -130,10 +130,10 @@ async def interactive_commands(command, endpoint):
                     return False
                 except KeyboardInterrupt:
                     continue
-                cmd = line.strip().lower()
-                if cmd == "quit":
+                cmd = line.strip()
+                if cmd.lower() == "quit":
                     return True
-                if cmd == "clear":
+                if cmd.lower() == "clear":
                     # The prompt has finished; clear the viewport directly.
                     # Do not truncate persistent logs or terminal history.
                     sys.stdout.flush()

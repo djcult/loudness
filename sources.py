@@ -2,7 +2,11 @@
 
 import asyncio
 import logging
+import os
+import re
+import tempfile
 import traceback
+from dataclasses import replace
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -62,13 +66,70 @@ def load_stations(path: Path):
     return resources
 
 
+def runtime_station(url):
+    try:
+        parsed = urlsplit(url)
+        if (parsed.scheme not in ("http", "https") or not parsed.hostname
+                or any(c.isspace() or ord(c) < 32 for c in url)):
+            raise ValueError
+        # Accessing port also validates malformed port specifications.
+        parsed.port
+    except ValueError:
+        raise ValueError("Enter an absolute HTTP(S) radio URL.") from None
+    return PlayableResource(url, title=parsed.hostname, seekable=False, is_live=True)
+
+
+def append_station(path, key, resource):
+    """Append a preset without reformatting the user's existing block YAML."""
+    path = path.resolve()
+    if path == Path("config.example/radio.yaml").resolve():
+        raise ValueError("Use a local radio.yaml (mvp.sh or --radio) before saving.")
+    original = path.read_text()
+    data = yaml.safe_load(original)
+    stations = data["stations"]
+    if key in stations:
+        raise ValueError("A preset with that ID already exists.")
+    entry = {"name": resource.title, "url": resource.uri}
+    node = next(value for name, value in yaml.compose(original).value if name.value == "stations")
+    if node.flow_style:
+        raise ValueError("Convert the stations mapping to block YAML before saving.")
+    offset = node.end_mark.index
+    before, after = original[:offset], original[offset:]
+    if not before.endswith("\n"):
+        before += "\n"
+    indent = " " * node.start_mark.column
+    extra = yaml.safe_dump({key: entry}, sort_keys=False, allow_unicode=True)
+    updated = before + "".join(indent + line for line in extra.splitlines(keepends=True)) + after
+    # Check that no existing entries or other settings would change.
+    stations[key] = entry
+    if yaml.safe_load(updated) != data:
+        raise ValueError("Cannot safely append to this radio configuration.")
+    temp = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                                         prefix=".radio-", delete=False) as f:
+            temp = Path(f.name)
+            f.write(updated)
+            f.flush()
+            os.fsync(f.fileno())
+        temp.chmod(path.stat().st_mode & 0o777)
+        if path.read_text() != original:
+            raise ValueError("Radio configuration changed; try again.")
+        os.replace(temp, path)
+    finally:
+        if temp is not None:
+            temp.unlink(missing_ok=True)
+
+
 class SourceManager:
-    def __init__(self, pcm, stations, stop_qobuz, renderer_session=lambda: None, dsp=None, capture_devices=None):
+    def __init__(self, pcm, stations, stop_qobuz, renderer_session=lambda: None, dsp=None, capture_devices=None, radio_config=None):
         self.pcm = pcm
         self.dsp = dsp
         self.capture_devices = dict(capture_devices or {})
         self.capture_id = None
         self.stations = stations
+        self.radio_config = radio_config
+        self.radio_resource = None
         self.stop_qobuz = stop_qobuz
         self.renderer_session = renderer_session
         self.epoch = 0
@@ -90,10 +151,11 @@ class SourceManager:
             self.radio_task = None
         self.radio_status = Status.STOPPED
 
-    async def _start_radio(self, station):
+    async def _start_radio(self, station, resource=None):
         await self._stop_radio()
         self.station = station
-        resource = self.stations[station]
+        resource = self.stations[station] if resource is None else resource
+        self.radio_resource = resource
         self.radio_status = Status.LOADING
 
         async def stream():
@@ -132,8 +194,17 @@ class SourceManager:
         self.radio_task = asyncio.create_task(stream())
 
     async def select_radio(self, station):
-        if station not in self.stations:
-            return CommandResult(False, "Unknown station. Type radio for the preset list.")
+        runtime = "://" in station
+        if runtime:
+            try:
+                resource = runtime_station(station)
+            except ValueError as exc:
+                return CommandResult(False, str(exc))
+            station = None
+        else:
+            if station not in self.stations:
+                return CommandResult(False, "Unknown station. Type radio for the preset list.")
+            resource = self.stations[station]
         async with self.lock:
             self.epoch += 1
             if self.active != "radio":
@@ -141,9 +212,35 @@ class SourceManager:
                 await self._stop_capture()
                 await self.stop_qobuz()
                 self.active = "radio"
-            log.info("Selected radio preset %s", station)
-            await self._start_radio(station)
-            return CommandResult(True, f"Selected radio preset {station}")
+            log.info("Selected radio %s", resource.title)
+            await self._start_radio(station, resource)
+            return CommandResult(True, f"Selected radio {resource.title}" if runtime
+                                 else f"Selected radio preset {station}")
+
+    async def save_radio(self, key, name=None):
+        async with self.lock:
+            if self.active != "radio" or self.radio_resource is None or self.station is not None:
+                return CommandResult(False, "Select a runtime radio URL before saving.")
+            if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", key) or key == "save":
+                return CommandResult(False, "Use a lowercase preset ID (letters, digits, _ or -).")
+            if key in self.stations:
+                return CommandResult(False, "A preset with that ID already exists.")
+            if self.radio_config is None:
+                return CommandResult(False, "No writable radio configuration selected.")
+            if name is not None and (not name.strip() or any(ord(c) < 32 for c in name)):
+                return CommandResult(False, "Enter a non-empty station name.")
+            resource = replace(self.radio_resource, title=name.strip() if name else self.radio_resource.title)
+            try:
+                await asyncio.to_thread(append_station, self.radio_config, key, resource)
+            except ValueError as exc:
+                return CommandResult(False, str(exc))
+            except (OSError, KeyError, TypeError, yaml.YAMLError):
+                log.warning("Cannot save radio preset %s", key)
+                return CommandResult(False, "Unable to save radio preset; check radio.yaml.")
+            self.stations[key] = resource
+            self.station = key
+            self.radio_resource = resource
+            return CommandResult(True, f"Saved radio preset {key}")
 
     @property
     def capture(self):
@@ -201,14 +298,14 @@ class SourceManager:
                 await self._stop_radio()
             else:
                 previous_status = self.capture.status
-                was_playing = previous_status is Status.PLAYING
-                if self.capture.process is not None:
+                was_playing = previous_status in (Status.PLAYING, Status.LOADING)
+                if self.capture.task is not None:
                     await self.capture.stop()
             if not current():
                 log.debug("Qobuz takeover cancelled: renderer ownership or playback intent changed.")
                 if was_playing:
                     if previous == "radio":
-                        await self._start_radio(self.station)
+                        await self._start_radio(self.station, self.radio_resource)
                     else:
                         await self.capture.start()
                 elif previous == "capture":
@@ -236,7 +333,7 @@ class SourceManager:
 
     async def radio_transport(self, action):
         async with self.lock:
-            if self.active != "radio" or self.station is None:
+            if self.active != "radio" or self.radio_resource is None:
                 return CommandResult(False, "Radio is not selected")
             if action is Action.PAUSE:
                 await self._stop_radio()
@@ -244,8 +341,10 @@ class SourceManager:
                 return CommandResult(True, "Radio stopped. Play reconnects to the live stream.")
             if action is Action.PLAY:
                 if self.radio_task is None or self.radio_task.done():
-                    await self._start_radio(self.station)
+                    await self._start_radio(self.station, self.radio_resource)
             elif action in (Action.NEXT, Action.PREVIOUS):
+                if self.station is None:
+                    return CommandResult(False, "Save the runtime stream as a preset to enable next/previous.")
                 self.epoch += 1
                 keys = list(self.stations)
                 index = keys.index(self.station)

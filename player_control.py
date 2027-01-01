@@ -60,15 +60,20 @@ class RadioMediaSource:
         m = self.manager
         items = tuple(QueueItem(key, Track(key, resource.title, artwork_url=resource.artwork_url))
                       for key, resource in m.stations.items())
-        track = next((item.track for item in items if item.id == m.station), None)
+        resource = m.radio_resource
+        track = (Track(m.station or "runtime-radio", resource.title, artwork_url=resource.artwork_url)
+                 if resource is not None else None)
+        capabilities = {Action.PLAY, Action.PAUSE}
+        if m.station is not None:
+            capabilities.update((Action.NEXT, Action.PREVIOUS))
         fmt = m.radio_player.audio_format if m.radio_status is Status.PLAYING else None
         return SourceState("radio", m.radio_status,
-                           frozenset({Action.PLAY, Action.PAUSE, Action.NEXT, Action.PREVIOUS}),
-                           m.station is not None, track, None, fmt, items, True, m.station)
+                           frozenset(capabilities),
+                           resource is not None, track, None, fmt, items, True, m.station)
 
     async def select(self, preset=None):
         if preset is None:
-            return CommandResult(False, "Select radio with a preset.")
+            return CommandResult(False, "Select radio with a preset or HTTP(S) URL.")
         return await self.manager.select_radio(preset)
 
     async def execute(self, action, position_ms=None):
@@ -123,7 +128,7 @@ class PlayerController:
                     SourceState(active, Status.SWITCHING if active == "switching" else Status.STOPPED))
         dsp = self.manager.dsp
         return PlayerState(snapshot, tuple(self.sources), dsp.selected if dsp else None,
-                           dsp.enabled if dsp and (active != "capture" or getattr(self.manager.capture, "supports_dsp", False)) else False, tuple(dsp.profiles) if dsp else ())
+                           dsp.enabled if dsp else False, tuple(dsp.profiles) if dsp else ())
 
     def source_state(self, source):
         return self.sources[source].snapshot()
@@ -211,6 +216,13 @@ class PlayerController:
             finally:
                 self._publish()
 
+    async def save_radio(self, key, name=None):
+        async with self._commands:
+            try:
+                return await self.manager.save_radio(key, name)
+            finally:
+                self._publish()
+
     async def sync_dsp_volume_adjustment(self):
         async with self._volume_adjustment_lock:
             return await self._sync_dsp_volume_adjustment()
@@ -252,8 +264,6 @@ class PlayerController:
     async def set_dsp(self, enabled=None, profile=None):
         async with self._commands:
             dsp = self.manager.dsp
-            if self.manager.active == "capture" and not getattr(self.manager.capture, "supports_dsp", False):
-                return CommandResult(False, "Capture bypasses DSP. Switch to Qobuz or radio to change the profile.")
             if dsp is None:
                 return CommandResult(False, "DSP unavailable.")
             if profile is not None and profile not in dsp.profiles:
