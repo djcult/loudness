@@ -4,7 +4,7 @@ import asyncio
 import logging
 from dataclasses import dataclass, field
 
-from .decoder import DecoderError, FlacProcessDecoder
+from .decoder import DEFAULT_READ_TIMEOUT_SECONDS, DecoderError, FlacProcessDecoder
 from .pcm import PcmDevice, PcmFormat
 
 log = logging.getLogger(__name__)
@@ -30,6 +30,7 @@ class PlayableResource:
     is_live: bool = False
     artwork_url: str = field(default="", repr=False)
     buffer_seconds: float = 0
+    read_timeout_seconds: float = DEFAULT_READ_TIMEOUT_SECONDS
 
 
 class AudioPlayer:
@@ -153,8 +154,9 @@ class AudioPlayer:
                 from .buffer import buffered_blocks
                 from .pyav_decoder import decode
 
-                blocks = (decode(resource.uri, offset_ms, measure_bitrate=True) if resource.is_live
-                          else decode(resource.uri, offset_ms))
+                blocks = (decode(resource.uri, offset_ms, measure_bitrate=True,
+                                 read_timeout_seconds=resource.read_timeout_seconds)
+                          if resource.is_live else decode(resource.uri, offset_ms))
                 try:
                     async with buffered_blocks(blocks, resource.buffer_seconds, _call) as buffered:
                         async for fmt, data in buffered:
@@ -170,8 +172,9 @@ class AudioPlayer:
             else:
                 from .pyav_decoder import decode
 
-                blocks = (decode(resource.uri, offset_ms, measure_bitrate=True) if resource.is_live
-                          else decode(resource.uri, offset_ms))
+                blocks = (decode(resource.uri, offset_ms, measure_bitrate=True,
+                                 read_timeout_seconds=resource.read_timeout_seconds)
+                          if resource.is_live else decode(resource.uri, offset_ms))
                 try:
                     while True:
                         # Decode only when ALSA has accepted the preceding block.

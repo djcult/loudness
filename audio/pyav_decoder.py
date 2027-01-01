@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 import av
 
 from .bitrate import PacketBitrate
-from .decoder import DecoderError, UrlRejected
+from .decoder import DEFAULT_READ_TIMEOUT_SECONDS, DecoderError, UrlRejected
 from .pcm import PcmFormat
 
 
@@ -118,7 +118,8 @@ def _options(scheme: str):
     return options
 
 
-def decode(uri: str, offset_ms: int, *, measure_bitrate=False):
+def decode(uri: str, offset_ms: int, *, measure_bitrate=False,
+           read_timeout_seconds=DEFAULT_READ_TIMEOUT_SECONDS):
     scheme = urlsplit(uri).scheme
     options = _options(scheme)
     # Retry from the beginning only before emitting any audio. Some HTTP
@@ -128,7 +129,7 @@ def decode(uri: str, offset_ms: int, *, measure_bitrate=False):
         stage = "open"
         try:
             # Metadata is advisory: malformed ICY text must not prevent PCM decoding.
-            with av.open(uri, timeout=(8, 3), options=options,
+            with av.open(uri, timeout=(8, read_timeout_seconds), options=options,
                          metadata_errors="replace") as container:
                 if not container.streams.audio:
                     raise DecoderError("No audio stream")

@@ -60,7 +60,8 @@ class RadioPlayerBitrateTests(unittest.IsolatedAsyncioTestCase):
                 with patch.dict(sys.modules, {"audio.pyav_decoder": SimpleNamespace(decode=decode)}):
                     await player.play(PlayableResource("unused", is_live=True,
                                                        buffer_seconds=seconds), 0, Mock())
-                decode.assert_called_once_with("unused", 0, measure_bitrate=True)
+                decode.assert_called_once_with("unused", 0, measure_bitrate=True,
+                                               read_timeout_seconds=3)
                 pcm.open.assert_called_once_with(first)
                 self.assertEqual(observed, [(256000, blocks[0][1]), (256000, blocks[1][1])])
                 self.assertEqual(player.audio_format.measured_bitrate, 847000)

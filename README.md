@@ -477,7 +477,7 @@ Existing entries and comments are preserved for block-style YAML. The preset
 then appears in the radio list and next/previous cycling. The tracked example
 configuration is not writable through this command; use the normal launcher
 or supply a local file with `--radio`. Edit that file to add artwork or a
-station-specific buffer.
+station-specific buffer or read timeout.
 
 | ID | Station |
 | --- | --- |
@@ -523,6 +523,24 @@ path: no application FIFO, prebuffering or additional producer task. Qobuz and
 all other example radio presets use this direct path. Only the opt-in radio
 presets incur the extra startup/live latency and memory cost (about 1.8 MB for
 10 seconds of 44.1 kHz stereo 16-bit PCM).
+
+#### Optional radio read timeout
+
+A station may also set `read_timeout_seconds` (1–60 seconds, default 3) in
+`config/radio.yaml`. For example, under a station's existing entry:
+
+```yaml
+    buffer_seconds: 20
+    read_timeout_seconds: 30
+```
+
+This passes a longer read timeout to PyAV for that station, with or without
+PCM buffering. The open timeout remains eight seconds. Brief network stalls
+may be absorbed by the PCM buffer instead of immediately triggering a reconnect.
+A timeout cannot fix a server that closes the stream or returns an I/O error.
+A blocked native read can also delay pause or source switching until it returns;
+use the smallest timeout that is reliable. Other radio presets, unsaved runtime
+URLs and Qobuz retain their existing timeouts. Restart to load YAML changes.
 
 Existing local configuration is **not** overwritten by a Git pull or launcher.
 From the repository root, preview and then apply the optional migration:

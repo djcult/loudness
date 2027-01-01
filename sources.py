@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 
 import yaml
 
-from audio.decoder import DecoderError
+from audio.decoder import DEFAULT_READ_TIMEOUT_SECONDS, DecoderError
 from audio.player import AudioPlayer, PlayableResource
 from control_model import Action, CommandResult, Status
 
@@ -60,9 +60,14 @@ def load_stations(path: Path):
         if (type(buffer_seconds) not in (int, float)
                 or not 0 <= buffer_seconds <= 60):
             raise ValueError(f"buffer_seconds for {key} must be a number from 0 to 60")
+        read_timeout = station.get("read_timeout_seconds", DEFAULT_READ_TIMEOUT_SECONDS)
+        if (type(read_timeout) not in (int, float)
+                or not 1 <= read_timeout <= 60):
+            raise ValueError(f"read_timeout_seconds for {key} must be a number from 1 to 60")
         resources[key] = PlayableResource(url, title=station["name"], seekable=False,
                                           is_live=True, artwork_url=image_url,
-                                          buffer_seconds=buffer_seconds)
+                                          buffer_seconds=buffer_seconds,
+                                          read_timeout_seconds=read_timeout)
     return resources
 
 
